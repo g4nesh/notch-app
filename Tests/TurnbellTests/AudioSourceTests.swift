@@ -1,3 +1,5 @@
+import AVFAudio
+import CoreAudio
 import Foundation
 import Testing
 @testable import Turnbell
@@ -38,4 +40,41 @@ import Testing
         try await Task.sleep(nanoseconds: 100_000_000)
     }
     Issue.record("Core Audio did not report active output from \(expected).")
+}
+
+/// Exercise native stop delivery with a silent output stream on a real audio device.
+/// Run NOTCH_TEST_AUDIO_STOP=1 swift test --filter nativeOutputStopsPromptly.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTCH_TEST_AUDIO_STOP"] == "1"))
+@MainActor func nativeOutputStopsPromptly() async throws {
+    guard #available(macOS 14.2, *) else { return }
+    let audio = SystemAudio.shared
+    try #require(audio.hasOutput, "An available audio output device is required.")
+    let engine = AVAudioEngine()
+    let source = AVAudioSourceNode { silence, _, _, data in
+        silence.pointee = true
+        for buffer in UnsafeMutableAudioBufferListPointer(data) {
+            if let bytes = buffer.mData { memset(bytes, 0, Int(buffer.mDataByteSize)) }
+        }
+        return noErr
+    }
+    engine.attach(source)
+    engine.connect(source, to: engine.mainMixerNode, format: nil)
+    try engine.start()
+    defer { engine.stop() }
+
+    var pid = getpid(), object = AudioObjectID(kAudioObjectUnknown)
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+                                             mScope: kAudioObjectPropertyScopeGlobal,
+                                             mElement: kAudioObjectPropertyElementMain)
+    try #require(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                            UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object) == noErr)
+    try #require(object != kAudioObjectUnknown)
+    for _ in 0..<200 where !audio.activeOutputObjects.contains(object) { try await Task.sleep(nanoseconds: 10_000_000) }
+    try #require(audio.activeOutputObjects.contains(object))
+    let started = ContinuousClock.now
+    engine.stop()
+    for _ in 0..<60 where audio.activeOutputObjects.contains(object) { try await Task.sleep(nanoseconds: 5_000_000) }
+    #expect(!audio.activeOutputObjects.contains(object))
+    #expect(started.duration(to: .now) < .milliseconds(250))
 }

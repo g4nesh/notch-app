@@ -160,14 +160,6 @@ private final class NotchScene: ObservableObject {
 }
 
 private extension NotchSurface {
-    var transitionKey: String {
-        if case .idle = content, let compactPlayback {
-            // Play-to-pause keeps the same bar layers during the pause grace period.
-            return "idle-" + (compactPlayback.player?.rawValue ?? compactPlayback.app?.bundleID ?? "audio")
-        }
-        return content.transitionID
-    }
-
     var contentTransition: AnyTransition {
         if case .idle = content {
             // Wait for the shell to reach the camera before bringing the wings back.
@@ -190,7 +182,7 @@ private struct NotchCanvas: View {
             // The native silhouette reveals and clips the content at its actual size.
             surface
                 .fixedSize()
-                .id(surface.transitionKey)
+                .id(surface.content.transitionID)
                 .transition(reduceMotion ? .identity : surface.contentTransition)
                 .frame(width: area.size.width, height: area.size.height, alignment: .top)
         }
@@ -250,12 +242,18 @@ struct NotchResize {
     let target: CGSize
     let began: TimeInterval
     let opening: Bool
+    var playbackOnly = false
 
     func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, finished: Bool) {
         let elapsed = max(0, time - began)
         let width = abs(target.width - from.width), height = abs(target.height - from.height)
         let travel = min(1, max(width, height) / 220)
-        let duration = opening ? 0.215 + 0.135 * travel : 0.180 + 0.105 * travel
+        let duration: CGFloat
+        if playbackOnly {
+            duration = opening ? 0.16 : 0.14
+        } else {
+            duration = opening ? 0.215 + 0.135 * travel : 0.180 + 0.105 * travel
+        }
 
         func axis(_ start: CGFloat, _ speed: CGFloat, _ end: CGFloat,
                   leads: Bool) -> (position: CGFloat, speed: CGFloat, done: Bool) {
@@ -303,7 +301,7 @@ final class NotchPanelController: NSObject {
     private let audio: SystemAudio
     private var audioChanges: AnyCancellable?
     private var compactPlayback: CompactPlayback?
-    private var pauseExpiry: DispatchWorkItem?
+    private var playbackActive: Bool { compactPlayback?.playing == true }
     private var content = NotchContent.idle {
         didSet {
             if case .conversation = oldValue {
@@ -369,32 +367,19 @@ final class NotchPanelController: NSObject {
 
     private func updatePlayback() {
         let player = media.compactPlayer(outputPlayers: audio.outputPlayers)
+        let playback: CompactPlayback
         if player != nil || audio.hasOtherOutput {
-            pauseExpiry?.cancel()
-            pauseExpiry = nil
-            setPlayback(.init(player: player, playing: true, app: player == nil ? audio.outputApps.first : nil))
-        } else if let track = media.nowPlaying, !track.isPlaying, compactPlayback?.player == track.player {
-            // Boring Notch's default pause grace is three seconds. Keep the player
-            // clickable during that interval, with restful bars rather than a loop.
-            guard pauseExpiry == nil else { return }
-            setPlayback(.init(player: track.player, playing: false))
-            let expiry = DispatchWorkItem { [weak self] in
-                self?.pauseExpiry = nil
-                self?.setPlayback(nil)
-            }
-            pauseExpiry = expiry
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: expiry)
+            playback = .init(player: player, playing: true, app: player == nil ? audio.outputApps.first : nil)
+        } else if var last = compactPlayback, last.playing {
+            // Keep the source icon for the fade while the window immediately retracts.
+            last.playing = false
+            playback = last
         } else {
-            pauseExpiry?.cancel()
-            pauseExpiry = nil
-            setPlayback(nil)
+            return
         }
-    }
-
-    private func setPlayback(_ playback: CompactPlayback?) {
         guard compactPlayback != playback else { return }
         compactPlayback = playback
-        if case .idle = content, isHoverEnabled { refresh() }
+        if case .idle = content, isHoverEnabled { refresh(playbackChanged: true) }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -512,7 +497,7 @@ final class NotchPanelController: NSObject {
         case .show:
             lastHoverOpenedAt = Date()
             let wing = CompactPlaybackMetrics(height: targetFrame.height)
-            let overSound = compactPlayback != nil && wing.isWing(point.x, in: targetFrame)
+            let overSound = playbackActive && wing.isWing(point.x, in: targetFrame)
             page = overSound ? .sound : .activity
             onShowActivity(false)
         case .close: onDismiss()
@@ -552,14 +537,14 @@ final class NotchPanelController: NSObject {
         refresh()
     }
 
-    private func refresh() {
+    private func refresh(playbackChanged: Bool = false) {
         guard isHoverEnabled, let chosen = screen(at: NSEvent.mouseLocation) else {
             cancelResize()
             panel.orderOut(nil)
             return
         }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
-                                 recent: history.count, hasPlayback: compactPlayback != nil, hoverPreview: !fullHeight)
+                                 recent: history.count, hasPlayback: playbackActive, hoverPreview: !fullHeight)
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, history: history, select: { [weak self] in self?.select($0) },
             toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
@@ -576,7 +561,7 @@ final class NotchPanelController: NSObject {
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
         let animated = panel.isVisible && anchored && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let scene {
-            if animated && scene.surface.transitionKey != surface.transitionKey {
+            if animated && scene.surface.content.transitionID != surface.content.transitionID {
                 withAnimation(.easeOut(duration: 0.16)) { scene.surface = surface }
             } else {
                 scene.surface = surface
@@ -603,8 +588,12 @@ final class NotchPanelController: NSObject {
             let current = resize?.sample(at: now)
             let size = current?.size ?? panel.frame.size
             targetFrame = layout.frame
+            let opening = layout.frame.height > size.height ||
+                (layout.frame.height == size.height && layout.frame.width > size.width)
+            // A playback change may interrupt a full-height hover animation.
+            let wingResize = playbackChanged && abs(size.height - layout.frame.height) <= 16
             resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: layout.frame.size,
-                                 began: now, opening: layout.frame.height > size.height || (layout.frame.height == size.height && layout.frame.width > size.width))
+                                 began: now, opening: opening, playbackOnly: wingResize)
             scheduleFrames(on: chosen)
         }
         container?.updateMask()
@@ -656,7 +645,6 @@ final class NotchPanelController: NSObject {
     }
 
     deinit {
-        pauseExpiry?.cancel()
         hoverTimer?.invalidate()
         stopFrames?()
     }

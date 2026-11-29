@@ -18,6 +18,10 @@ final class MediaController: ObservableObject {
     private let client: MediaPlayerClient
     // An explicitly paused or stopped player can keep its Core Audio stream open.
     @Published private var inactivePlayers = Set<MediaPlayer>()
+    // Once a player's output closes, its last "playing" metadata can outlive
+    // the sound. A new output or an explicit play event starts the wings again.
+    @Published private var endedOutputs = Set<MediaPlayer>()
+    private var previousOutputs = Set<MediaPlayer>()
     private var tracks: [MediaTrack] = [] // Most recently changed first; playing takes priority over paused.
     private var versions: [MediaPlayer: UInt] = [:]
     private var processes: [MediaPlayer: pid_t] = [:]
@@ -48,8 +52,10 @@ final class MediaController: ObservableObject {
                 tokens.append((workspace, token))
             }
             refresh()
-            outputSubscription = SystemAudio.shared.$outputPlayers.dropFirst().sink { [weak self] _ in
-                self?.refresh()
+            let audio = SystemAudio.shared
+            previousOutputs = audio.outputPlayers
+            outputSubscription = audio.$outputPlayers.dropFirst().sink { [weak self] players in
+                self?.outputChanged(players)
             }
         }
     }
@@ -66,8 +72,20 @@ final class MediaController: ObservableObject {
     deinit { for (center, token) in tokens { center.removeObserver(token) } }
 
     func compactPlayer(outputPlayers: Set<MediaPlayer>) -> MediaPlayer? {
-        if let current = nowPlaying, current.isPlaying { return current.player }
+        if let current = nowPlaying, current.isPlaying, !endedOutputs.contains(current.player) { return current.player }
         return MediaPlayer.allCases.first { outputPlayers.contains($0) && !inactivePlayers.contains($0) }
+    }
+
+    func outputChanged(_ outputs: Set<MediaPlayer>) {
+        guard outputs != previousOutputs else { return }
+        // A pause suppresses a stream left running, but a genuinely reopened
+        // stream is fresh evidence when a player's resume broadcast is late.
+        let inactive = inactivePlayers.subtracting(endedOutputs.intersection(outputs))
+        if inactive != inactivePlayers { inactivePlayers = inactive }
+        let ended = endedOutputs.union(previousOutputs.subtracting(outputs)).subtracting(outputs)
+        previousOutputs = outputs
+        if ended != endedOutputs { endedOutputs = ended }
+        refresh()
     }
 
     func refresh() {
@@ -76,6 +94,7 @@ final class MediaController: ObservableObject {
             let pid = client.running(player)
             if processes[player] != pid {
                 processes[player] = pid
+                if endedOutputs.contains(player) { endedOutputs.remove(player) }
                 versions[player, default: 0] &+= 1
                 permissions[player] = nil
                 reading[player] = nil
@@ -108,6 +127,7 @@ final class MediaController: ObservableObject {
         switch state {
         case "stopped": update(nil, for: player)
         case "playing", "paused":
+            if state == "playing", endedOutputs.contains(player) { endedOutputs.remove(player) }
             let known = tracks.first { $0.player == player }
             let title = (info["Name"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? known?.title ?? ""
             let artist = info["Artist"] as? String ?? (title == known?.title ? known?.artist : nil) ?? ""
@@ -148,9 +168,9 @@ final class MediaController: ObservableObject {
         reading[player] = nil
         error = nil
         versions[player, default: 0] &+= 1
+        let version = versions[player]
         let client = self.client
         Task {
-            defer { busy = false; refresh() }
             let (access, result) = await Task.detached(priority: .userInitiated) { () -> (MediaAccess, String?) in
                 let access = client.access(pid, true)
                 guard access == .allowed else { return (access, nil) }
@@ -161,7 +181,8 @@ final class MediaController: ObservableObject {
                     return (access, "\(player.name) couldn’t complete the playback command.")
                 }
             }.value
-            guard client.running(player) == pid else { return }
+            busy = false
+            guard client.running(player) == pid else { refresh(); return }
             permissions[player] = access
             if command == nil {
                 let log = Logger(subsystem: "com.g4nesh.Turnbell", category: "MediaConnection")
@@ -169,6 +190,21 @@ final class MediaController: ObservableObject {
             }
             error = result
             if access == .unavailable { error = "\(player.name) is unavailable." }
+            if access == .allowed, result == nil, command == .play || command == .pause {
+                // The command's reply confirms the transport state. A newer
+                // broadcast may already have confirmed or superseded it.
+                guard versions[player] == version else { return }
+                let playing = command == .play
+                if playing, endedOutputs.contains(player) { endedOutputs.remove(player) }
+                if var track = tracks.first(where: { $0.player == player }) {
+                    track.isPlaying = playing
+                    update(track, for: player)
+                    return
+                }
+                if !playing { update(nil, for: player); return }
+                update(MediaTrack(player: player, title: "", artist: "", isPlaying: true), for: player)
+            }
+            refresh()
         }
     }
 

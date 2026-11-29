@@ -23,6 +23,8 @@ struct NotchSurface: View {
     let openSound: () -> Void
     let compactPlayback: CompactPlayback?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private let secondary = Color(white: 0.66)
     private var active: Bool { !activities.isEmpty }
     private var soundPlaying: Bool { media.compactPlayer(outputPlayers: audio.outputPlayers) != nil || audio.hasOtherOutput }
@@ -53,22 +55,24 @@ struct NotchSurface: View {
             Button(action: open) {
                 ZStack {
                     Color.clear
-                    if !layout.attached && compactPlayback == nil {
+                    if !layout.attached && compactPlayback?.playing != true {
                         Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
                     }
                 }
+                .frame(width: layout.attached ? layout.cameraWidth : 58)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
 
             if let compactPlayback {
-                let metrics = CompactPlaybackMetrics(height: layout.frame.height)
+                let wingHeight: CGFloat = layout.attached ? layout.headerHeight : 28
+                let metrics = CompactPlaybackMetrics(height: wingHeight)
                 HStack(spacing: 0) {
                     Button(action: openSound) {
                         PlayerMark(player: compactPlayback.player, size: metrics.mark, app: compactPlayback.app)
                             .padding(.leading, layout.attached ? 4 : 0)
-                            .frame(width: metrics.wing, height: layout.frame.height)
+                            .frame(width: metrics.wing, height: wingHeight)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
@@ -77,12 +81,17 @@ struct NotchSurface: View {
                         PlaybackBars(playing: compactPlayback.playing)
                             .frame(width: 16, height: 16)
                             .padding(.trailing, layout.attached ? 4 : 0)
-                            .frame(width: metrics.wing, height: layout.frame.height)
+                            .frame(width: metrics.wing, height: wingHeight)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open sound controls")
                 }
+                .frame(width: metrics.width(camera: layout.cameraWidth), height: wingHeight)
                 .buttonStyle(.plain)
+                .opacity(compactPlayback.playing ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.075), value: compactPlayback.playing)
+                .allowsHitTesting(compactPlayback.playing)
+                .accessibilityHidden(!compactPlayback.playing)
             }
         }
     }

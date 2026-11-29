@@ -26,14 +26,14 @@ import Testing
 
 @Test func playbackWingsMoveWithoutVerticalTravel() {
     let bare = CGSize(width: 185, height: 32), wings = CGSize(width: 257, height: 32)
-    let growth = NotchResize(from: bare, velocity: .zero, target: wings, began: 0, opening: true)
+    let growth = NotchResize(from: bare, velocity: .zero, target: wings, began: 0, opening: true, playbackOnly: true)
     let partial = growth.sample(at: 0.1)
     #expect(partial.size.width > bare.width && partial.size.width < wings.width)
     #expect(partial.size.height == bare.height && partial.velocity.height == 0)
-    #expect(growth.sample(at: 0.270).finished)
-    let reversal = NotchResize(from: partial.size, velocity: partial.velocity, target: bare, began: 0.1, opening: false)
+    #expect(growth.sample(at: 0.161).finished)
+    let reversal = NotchResize(from: partial.size, velocity: partial.velocity, target: bare, began: 0.1, opening: false, playbackOnly: true)
     #expect(reversal.sample(at: 0.1).size == partial.size)
     #expect(reversal.sample(at: 0.1).velocity == partial.velocity)
     #expect(reversal.sample(at: 0.19).velocity.width < 0)
-    #expect(reversal.sample(at: 0.4).size == bare)
+    #expect(reversal.sample(at: 0.241).size == bare)
 }

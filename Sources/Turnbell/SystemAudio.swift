@@ -61,18 +61,12 @@ final class SystemAudio: ObservableObject {
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
     private var reconcile: Timer?
+    private(set) var activeOutputObjects: [AudioObjectID] = []
+    private var lastScan: TimeInterval = 0
     private var appCache: [AudioObjectID: AppAudioSource] = [:]
 
-    init() {
-        configure()
-        // Some drivers miss the first per-process change when a player opens
-        // its output. Reconcile between notifications, including after wake.
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-        timer.tolerance = 0.3
-        RunLoop.main.add(timer, forMode: .common)
-        reconcile = timer
+    init(observe: Bool = true) {
+        if observe { configure() }
     }
 
     deinit {
@@ -113,12 +107,43 @@ final class SystemAudio: ObservableObject {
         } else { outputName = "No audio output" }
         if #available(macOS 14.2, *) {
             listen(system, Self.address(kAudioHardwarePropertyProcessObjectList), reconfigure: true)
-            for process in audioProcesses() { listen(process, Self.address(kAudioProcessPropertyIsRunningOutput)) }
+            for process in audioProcesses() {
+                listen(process, Self.address(kAudioProcessPropertyIsRunningOutput))
+                listen(process, Self.address(kAudioProcessPropertyIsRunning))
+            }
+        }
+        refresh()
+    }
+
+    // Some devices omit the per-process stop notification. While audio is playing,
+    // check just the running bits of the streams we last saw, without resolving apps
+    // or walking every device on each tick. A full scan also recovers missed starts.
+    private func scheduleReconciliation() {
+        let interval: TimeInterval = isPlaying ? 0.1 : 1.5
+        guard reconcile?.timeInterval != interval else { return }
+        reconcile?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcileOutput() }
+        }
+        timer.tolerance = isPlaying ? 0.01 : 0.3
+        timer.fireDate = Date(timeIntervalSinceNow: interval)
+        RunLoop.main.add(timer, forMode: .common)
+        reconcile = timer
+    }
+
+    private func reconcileOutput() {
+        if isPlaying && ProcessInfo.processInfo.systemUptime - lastScan < 1.5 {
+            let property: AudioObjectPropertyAddress
+            if #available(macOS 14.2, *) { property = Self.address(kAudioProcessPropertyIsRunningOutput) }
+            else { property = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere) }
+            guard activeOutputObjects.contains(where: { scalar($0, property, default: UInt32(0)) == 0 }) else { return }
         }
         refresh()
     }
 
     private func refresh() {
+        lastScan = ProcessInfo.processInfo.systemUptime
+        activeOutputObjects.removeAll(keepingCapacity: true)
         let level = volumeAddress.map { min(1, max(0, scalar(device, $0, default: Float(0)))) }
         let muted = muteAddress.map { scalar(device, $0, default: UInt32(0)) != 0 } ?? level.map { $0 == 0 }
         if volume != level { volume = level }
@@ -129,6 +154,7 @@ final class SystemAudio: ObservableObject {
         if #available(macOS 14.2, *) {
             let running = Self.address(kAudioProcessPropertyIsRunningOutput)
             for process in audioProcesses() where scalar(process, running, default: UInt32(0)) != 0 {
+                activeOutputObjects.append(process)
                 let id = bundleID(of: process)
                 if let player = MediaPlayer.audioSource(bundleID: id) {
                     players.insert(player)
@@ -146,6 +172,7 @@ final class SystemAudio: ObservableObject {
             }
         } else {
             other = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
+            if other { activeOutputObjects.append(device) }
         }
         if outputPlayers != players { outputPlayers = players }
         // Newly active apps take the compact wing first. Reconciliation keeps that order stable.
@@ -155,6 +182,7 @@ final class SystemAudio: ObservableObject {
         if hasOtherOutput != other { hasOtherOutput = other }
         let playing = other || !players.isEmpty
         if isPlaying != playing { isPlaying = playing }
+        scheduleReconciliation()
     }
 
     @available(macOS 14.2, *)
@@ -198,9 +226,9 @@ final class SystemAudio: ObservableObject {
     private func listen(_ object: AudioObjectID, _ property: AudioObjectPropertyAddress, reconfigure: Bool = false) {
         var address = property
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in
-                if reconfigure { self?.configure() } else { self?.refresh() }
-            }
+            // Defer registration changes until we are out of the listener being removed.
+            if reconfigure { DispatchQueue.main.async { self?.configure() } }
+            else { MainActor.assumeIsolated { self?.refresh() } }
         }
         if AudioObjectAddPropertyListenerBlock(object, &address, .main, listener) == noErr {
             listeners.append((object, address, listener))

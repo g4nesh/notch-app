@@ -4,7 +4,7 @@ import SwiftUI
 
 struct CompactPlayback: Equatable {
     let player: MediaPlayer?
-    let playing: Bool
+    var playing: Bool
     var app: AppAudioSource? = nil
 }
 
