@@ -1,0 +1,26 @@
+name: Check Turnbell
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Swift code
+        run: swift test
+      - name: Build universal app
+        run: ./scripts/build-app.sh --universal
+      - name: Exercise packaged integration helper
+        run: /usr/bin/python3 Integrations/test_bridge.py dist/Turnbell.app/Contents/Helpers/turnbell-hook
+      - name: Archive app
+        run: ditto -c -k --keepParent dist/Turnbell.app dist/Turnbell-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Turnbell-macOS
+          path: dist/Turnbell-macOS.zip
