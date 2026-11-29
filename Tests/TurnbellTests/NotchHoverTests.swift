@@ -39,6 +39,20 @@ import Testing
     #expect(close.sample(at: 2).finished)
 }
 
+@Test @MainActor func hoverUsesLessSpaceForLongHistory() throws {
+    let screen = try #require(NSScreen.screens.first)
+    func layout(recent: Int, hover: Bool) -> CGRect {
+        NotchLayout(screen: screen, content: .activity, page: .activity,
+                    active: 0, recent: recent, hoverPreview: hover).frame
+    }
+    let hover = layout(recent: 30, hover: true)
+    let pinned = layout(recent: 30, hover: false)
+    #expect(pinned.height - hover.height == 76)
+    #expect(pinned.midX == hover.midX)
+    #expect(pinned.maxY == hover.maxY)
+    #expect(layout(recent: 0, hover: true) == layout(recent: 0, hover: false))
+}
+
 /// Opt-in because this checks the real pointer against a physical camera housing.
 /// Run NOTCH_TEST_POINTER=1 swift test --filter realCameraHover.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTCH_TEST_POINTER"] == "1"))
@@ -79,16 +93,19 @@ import Testing
     let window = try #require(app.windows.first { $0.title == "Agent activity" && $0.isVisible })
     let originalFrame = window.frame
     #expect(CGWarpMouseCursorPosition(CGPoint(x: camera.midX, y: primary.frame.maxY - camera.midY)) == .success)
-    let opening = sampleFrames(for: 1.05, window: window)
-    for _ in 0..<20 where !shown { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08)) }
+    var opening = sampleFrames(for: 1.05, window: window)
+    for _ in 0..<20 where !shown {
+        opening.append(contentsOf: sampleFrames(for: 0.08, window: window))
+    }
     try #require(shown)
+    opening.append(contentsOf: sampleFrames(for: 0.36, window: window))
     #expect(controller?.lastHoverOpenedAt != nil)
     #expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID)
     #expect(CGWarpMouseCursorPosition(outside) == .success)
     let closing = sampleFrames(for: 1.30, window: window)
     #expect(closed)
     let expanded = try #require(opening.last)
-    #expect(expanded.height > originalFrame.height + 45)
+    try #require(expanded.height > originalFrame.height + 45)
     #expect(closing.last == originalFrame)
     #expect((opening + closing).allSatisfy { abs($0.maxY - originalFrame.maxY) < 1.1 })
     if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

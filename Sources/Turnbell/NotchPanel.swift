@@ -41,7 +41,8 @@ struct NotchLayout {
     let headerHeight: CGFloat
     let attached: Bool
 
-    init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int, hasPlayback: Bool = false) {
+    init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int,
+         hasPlayback: Bool = false, hoverPreview: Bool = false) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
@@ -74,7 +75,9 @@ struct NotchLayout {
             case .activity:
                 let running = active == 0 ? 57 : 21 + CGFloat(active) * 47
                 let completed = recent == 0 ? 0 : 27 + CGFloat(recent) * 40
-                rows = min(240, running + completed)
+                // A glance can show the idle row, Recent heading and two results.
+                // The scroll view still exposes every turn. Pinning gives it more room.
+                rows = min(hoverPreview ? 164 : 240, running + completed)
             }
             height = min(screen.visibleFrame.height - 12, headerHeight + 41 + rows + 13)
         }
@@ -92,19 +95,30 @@ struct NotchHover {
     var outsideSince: TimeInterval?
     var requiresExit = false
 
+    static func activationFrame(for content: NotchContent, presented: CGRect, target: CGRect,
+                                unnotchedScreenTop: CGFloat?) -> CGRect {
+        // A collapsing panel should hand hover back to the compact notch immediately.
+        let frame: CGRect
+        if case .idle = content { frame = target } else { frame = presented }
+        let padded = frame.insetBy(dx: -3, dy: content.expanded ? -7 : -4)
+        guard let top = unnotchedScreenTop else { return padded }
+        return CGRect(x: padded.minX, y: padded.minY, width: padded.width,
+                      height: top - padded.minY + 2)
+    }
+
     mutating func action(inside: Bool, expanded: Bool, pinned: Bool, at now: TimeInterval) -> Action? {
         if !inside { requiresExit = false }
         if expanded {
             since = nil
             guard !pinned, !inside else { outsideSince = nil; return nil }
             if let start = outsideSince {
-                if now - start >= 0.38 { outsideSince = nil; return .close }
+                if now - start >= 0.23 { outsideSince = nil; return .close }
             } else { outsideSince = now }
         } else {
             outsideSince = nil
             guard inside, !requiresExit else { since = nil; return nil }
             if let start = since {
-                if now - start >= 0.14 { since = nil; return .show }
+                if now - start >= 0.11 { since = nil; return .show }
             } else { since = now }
         }
         return nil
@@ -129,28 +143,39 @@ private final class NotchScene: ObservableObject {
     init(_ surface: NotchSurface) { self.surface = surface }
 }
 
-// Adapted from DynamicNotchKit's Views/NotchView.swift and Utility/BlurModifier.swift,
-// commit cd0b3e52d537db115ad3a9d89601f20e0bee8d27 (Kai Azim, MIT).
-// Keep the content at its final layout size while the top-anchored silhouette opens.
-private struct NotchReveal: ViewModifier {
-    var amount: CGFloat
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(x: 1, y: 0.60 + 0.40 * amount, anchor: .top)
-            .blur(radius: 8 * (1 - amount))
-            .opacity(amount)
+private extension NotchSurface {
+    var transitionKey: String {
+        if case .idle = content, let compactPlayback {
+            // Play-to-pause keeps the same bar layers during the pause grace period.
+            return "idle-" + (compactPlayback.player?.rawValue ?? "audio")
+        }
+        return content.transitionID
+    }
+
+    var contentTransition: AnyTransition {
+        if case .idle = content {
+            // Wait for the shell to reach the camera before bringing the wings back.
+            return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.10).delay(0.18)),
+                               removal: .opacity.animation(.easeOut(duration: 0.09)))
+        }
+        // Keep the outgoing controls readable as the bottom edge folds over them.
+        return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.055)),
+                           removal: .opacity.animation(.easeIn(duration: 0.18).delay(0.025)))
     }
 }
 
 private struct NotchCanvas: View {
     @ObservedObject var scene: NotchScene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         GeometryReader { area in
             let surface = scene.surface
+            // The native silhouette reveals and clips the content at its actual size.
             surface
                 .fixedSize()
-                .id(surface.content.transitionID)
-                .transition(.modifier(active: NotchReveal(amount: 0), identity: NotchReveal(amount: 1)))
+                .id(surface.transitionKey)
+                .transition(reduceMotion ? .identity : surface.contentTransition)
                 .frame(width: area.size.width, height: area.size.height, alignment: .top)
         }
     }
@@ -179,7 +204,8 @@ private final class NotchContainer: NSView {
     required init?(coder: NSCoder) { nil }
 
     func updateMask() {
-        let openness = max(0, min(1, (bounds.height - headerHeight - 4) / 75))
+        let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
+        let openness = travel * travel * (3 - 2 * travel)
         var shape = NotchOutline(attached: attached, expanded: false)
         shape.animatableData = .init(6 + 9 * openness, 14 + 6 * openness)
         let path = shape.path(in: bounds).cgPath
@@ -200,8 +226,8 @@ private final class NotchContainer: NSView {
     }
 }
 
-/// Analytic spring for the native hit window. Retargeting retains the current
-/// position and velocity, even when a file drop or click interrupts a hover.
+/// Ease the native hit window and its silhouette to the same exact endpoint.
+/// Width unfolds slightly ahead of height, and height tucks away first on exit.
 struct NotchResize {
     let from: CGSize
     let velocity: CGSize
@@ -210,32 +236,37 @@ struct NotchResize {
     let opening: Bool
 
     func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, finished: Bool) {
-        let t = max(0, time - began)
-        let omega = 2 * Double.pi / (opening ? 0.40 : 0.42)
-        let damping = opening ? 0.84 : 1.0
-        func axis(_ initial: Double, _ speed: Double, _ goal: Double) -> (Double, Double) {
-            let a = initial - goal
-            let decay = damping * omega
-            let envelope = exp(-decay * t)
-            if damping == 1 {
-                let b = speed + omega * a
-                let offset = a + b * t
-                return (goal + envelope * offset, envelope * (b - omega * offset))
+        let elapsed = max(0, time - began)
+        let width = abs(target.width - from.width), height = abs(target.height - from.height)
+        let travel = min(1, max(width, height) / 220)
+        let duration = opening ? 0.215 + 0.135 * travel : 0.180 + 0.105 * travel
+
+        func axis(_ start: CGFloat, _ speed: CGFloat, _ end: CGFloat,
+                  leads: Bool) -> (position: CGFloat, speed: CGFloat, done: Bool) {
+            let delta = end - start
+            var span = duration * (leads ? 0.88 : 1)
+            let movingTowardTarget = speed * delta > 0
+            if movingTowardTarget {
+                // A nearby new target can be reached sooner with the inherited velocity.
+                span = min(span, 3 * abs(delta / speed))
             }
-            let frequency = omega * sqrt(1 - damping * damping)
-            let b = (speed + decay * a) / frequency
-            let c = cos(frequency * t), s = sin(frequency * t)
-            let offset = a * c + b * s
-            let derivative = frequency * (-a * s + b * c)
-            return (goal + envelope * offset, envelope * (derivative - decay * offset))
+            if elapsed >= span || (delta == 0 && speed == 0) { return (end, 0, true) }
+            let u = elapsed / span, remainder = 1 - u
+            // Quintic smoothstep reaches rest with zero acceleration at both ends.
+            let progress = u * u * u * (10 + u * (-15 + 6 * u))
+            let rate = 30 * u * u * remainder * remainder / span
+
+            // Carry the tangent across a retarget. Brake briefly on reversal so the
+            // hit window follows the pointer without a jump or a long outward swing.
+            let brake = movingTowardTarget ? span : min(span, 0.085)
+            let v = min(1, elapsed / brake), fade = 1 - v
+            let carried = speed * elapsed * fade * fade * fade
+            let carriedRate = speed * fade * fade * (1 - 4 * v)
+            return (start + delta * progress + carried, delta * rate + carriedRate, false)
         }
-        let x = axis(from.width, velocity.width, target.width)
-        let y = axis(from.height, velocity.height, target.height)
-        let finished = t >= 0.85 ||
-            (abs(x.0 - target.width) < 0.5 && abs(y.0 - target.height) < 0.5 &&
-             abs(x.1) < 8 && abs(y.1) < 8)
-        if finished { return (target, .zero, true) }
-        return (CGSize(width: x.0, height: y.0), CGSize(width: x.1, height: y.1), false)
+        let x = axis(from.width, velocity.width, target.width, leads: opening && height > 0)
+        let y = axis(from.height, velocity.height, target.height, leads: !opening && width > 0)
+        return (CGSize(width: x.position, height: y.position), CGSize(width: x.speed, height: y.speed), x.done && y.done)
     }
 }
 
@@ -271,6 +302,7 @@ final class NotchPanelController: NSObject {
     private var history: [CompletionEvent] = []
     private var activities: [ActivitySession] = []
     private var hoverTimer: Timer?
+    private var previousPointer: CGPoint?
     private var displays: [NSScreen] = []
     private var preferredScreen: NSScreen?
     private let onDismiss: () -> Void
@@ -353,22 +385,31 @@ final class NotchPanelController: NSObject {
         guard enabled != isHoverEnabled else { return }
         isHoverEnabled = enabled
         hover = NotchHover()
+        previousPointer = nil
         hoverTimer?.invalidate()
         hoverTimer = nil
         guard enabled else {
             cancelResize()
             content = .idle
+            page = .activity
             pinned = false
             panel.orderOut(nil)
             return
         }
         refresh()
+        scheduleHoverSampling(responsive: false)
+    }
+
+    private func scheduleHoverSampling(responsive: Bool) {
         // Reading the pointer position works across apps and Spaces without an event tap
         // or Accessibility permission, including points inside the physical camera cutout.
-        let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
+        let interval: TimeInterval = responsive ? 1.0 / 45 : 0.10
+        guard hoverTimer?.timeInterval != interval else { return }
+        hoverTimer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.samplePointer() }
         }
-        timer.tolerance = 0.025
+        timer.tolerance = responsive ? 0.003 : 0.015
         RunLoop.main.add(timer, forMode: .common)
         hoverTimer = timer
     }
@@ -376,6 +417,7 @@ final class NotchPanelController: NSObject {
     func showCompletion(_ event: CompletionEvent) {
         guard isHoverEnabled else { return }
         content = .completion(event)
+        page = .activity
         pinned = false
         hover = NotchHover()
         refresh()
@@ -385,8 +427,6 @@ final class NotchPanelController: NSObject {
         guard isHoverEnabled else { return }
         history = events
         conversations.update(history: events)
-        let entering = !content.expanded
-        if entering { page = .activity }
         content = .activity
         self.pinned = pinned
         hover = NotchHover()
@@ -426,12 +466,8 @@ final class NotchPanelController: NSObject {
     }
 
     private func activationFrame() -> CGRect {
-        let padded = panel.frame.insetBy(dx: -3, dy: content.expanded ? -7 : -4)
-        // For an unnotched display the small handle sits below the menu bar. Include
-        // the vertical corridor up to the top edge so hovering top-center still works.
-        guard preferredScreen == nil, let screen = panel.screen else { return padded }
-        return CGRect(x: padded.minX, y: padded.minY, width: padded.width,
-                      height: screen.frame.maxY - padded.minY + 2)
+        NotchHover.activationFrame(for: content, presented: panel.frame, target: targetFrame,
+            unnotchedScreenTop: preferredScreen == nil ? panel.screen?.frame.maxY : nil)
     }
 
     private func samplePointer() {
@@ -441,17 +477,21 @@ final class NotchPanelController: NSObject {
         }
         // The completion itself opens its exact result. Keep that click target in
         // place while the pointer rests on it, including during the resize.
-        if case .completion = content { return }
-        let inside = activationFrame().contains(point)
+        if case .completion = content { scheduleHoverSampling(responsive: false); return }
+        let frame = activationFrame()
+        let inside = frame.contains(point)
         let action = hover.action(inside: inside, expanded: content.expanded, pinned: pinned,
                                   at: ProcessInfo.processInfo.systemUptime)
+        let movingNearby = previousPointer != point && frame.insetBy(dx: -40, dy: -28).contains(point)
+        previousPointer = point
+        scheduleHoverSampling(responsive: !pinned && (movingNearby || hover.since != nil || hover.outsideSince != nil))
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
             let wing = CompactPlaybackMetrics(height: targetFrame.height)
             let overSound = compactPlayback != nil && wing.isWing(point.x, in: targetFrame)
+            page = overSound ? .sound : .activity
             onShowActivity(false)
-            if overSound { select(.sound) }
         case .close: onDismiss()
         case nil: break
         }
@@ -480,8 +520,8 @@ final class NotchPanelController: NSObject {
     }
 
     func openSound() {
+        page = .sound
         onShowActivity(true)
-        select(.sound)
     }
 
     private func togglePin() {
@@ -496,8 +536,8 @@ final class NotchPanelController: NSObject {
             panel.orderOut(nil)
             return
         }
-        let layout = NotchLayout(screen: chosen, content: content, page: page,
-                                 active: activities.count, recent: history.count, hasPlayback: compactPlayback != nil)
+        let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
+                                 recent: history.count, hasPlayback: compactPlayback != nil, hoverPreview: !pinned)
         let surface = NotchSurface(content: content, layout: layout, page: page, pinned: pinned,
             activities: activities, history: history, select: { [weak self] in self?.select($0) },
             togglePin: { [weak self] in self?.togglePin() }, dismiss: onDismiss,
@@ -514,8 +554,8 @@ final class NotchPanelController: NSObject {
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
         let animated = panel.isVisible && anchored && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let scene {
-            if animated && scene.surface.content.transitionID != surface.content.transitionID {
-                withAnimation(.easeInOut(duration: 0.24)) { scene.surface = surface }
+            if animated && scene.surface.transitionKey != surface.transitionKey {
+                withAnimation(.easeOut(duration: 0.16)) { scene.surface = surface }
             } else {
                 scene.surface = surface
             }
