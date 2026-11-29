@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.6.0</string>
+    <string>0.7.0</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>7</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key>
@@ -32,6 +32,10 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>Show the current song and control Spotify or Music from the notch.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Read upcoming events from your synced calendars and show a reminder in the notch before they start.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Read upcoming events from your synced calendars and show a reminder in the notch before they start.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

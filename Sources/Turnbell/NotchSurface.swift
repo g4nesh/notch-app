@@ -6,11 +6,11 @@ struct NotchSurface: View {
     let content: NotchContent
     let layout: NotchLayout
     let page: NotchPage
-    let pinned: Bool
+    let fullHeight: Bool
     let activities: [ActivitySession]
     let history: [CompletionEvent]
     let select: (NotchPage) -> Void
-    let togglePin: () -> Void
+    let toggleHeight: () -> Void
     let dismiss: () -> Void
     let open: () -> Void
     let settings: () -> Void
@@ -32,6 +32,8 @@ struct NotchSurface: View {
             switch content {
             case .idle: handle
             case .completion(let event): completion(event)
+            case .appReminder(let reminder):
+                AppReminderView(reminder: reminder, layout: layout, dismiss: dismiss)
             case .activity: expanded
             case .conversation(let event):
                 NotchConversationView(event: event, layout: layout, model: conversations,
@@ -64,12 +66,12 @@ struct NotchSurface: View {
                 let metrics = CompactPlaybackMetrics(height: layout.frame.height)
                 HStack(spacing: 0) {
                     Button(action: openSound) {
-                        PlayerMark(player: compactPlayback.player, size: metrics.mark)
+                        PlayerMark(player: compactPlayback.player, size: metrics.mark, app: compactPlayback.app)
                             .padding(.leading, layout.attached ? 4 : 0)
                             .frame(width: metrics.wing, height: layout.frame.height)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Open \(compactPlayback.player?.name ?? "audio") controls")
+                    .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
                     Spacer(minLength: 0)
                     Button(action: openSound) {
                         PlaybackBars(playing: compactPlayback.playing)
@@ -142,24 +144,29 @@ struct NotchSurface: View {
             }
             .frame(height: layout.headerHeight)
             .contentShape(Rectangle())
-            .onTapGesture(perform: togglePin)
-            .help(pinned ? "Click to unpin" : "Click to keep open")
+            .onTapGesture(perform: toggleHeight)
+            .help(fullHeight ? "Compact view" : "Taller view")
             HStack(spacing: 4) {
                 tab(.activity, name: "Activity", symbol: "waveform.path.ecg")
                 tab(.sound, name: "Sound", symbol: soundPlaying ? "waveform" : "speaker.wave.2")
                 tab(.shelf, name: "Shelf", symbol: "tray")
+                tab(.apps, name: "Apps", symbol: "bell", iconOnly: true)
                 Spacer(minLength: 2)
-                control(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin panel" : "Keep panel open",
-                        selected: pinned, action: togglePin)
+                if page == .activity || page == .apps {
+                    control(fullHeight ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                            label: fullHeight ? "Compact view" : "Taller view", action: toggleHeight)
+                }
                 control("slider.horizontal.3", label: "Settings and connection checks", action: settings)
                 control("xmark", label: "Close", action: dismiss)
             }.frame(height: 41)
             switch page {
+            case .apps:
+                ConnectedAppsView(settings: settings)
             case .shelf:
                 FileShelfView()
             case .sound:
                 VStack(spacing: 6) {
-                    MediaPanel(media: media)
+                    MediaPanel(media: media, audio: audio)
                         .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 74)
                     SystemSoundControls(audio: audio)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -202,12 +209,12 @@ struct NotchSurface: View {
         .padding(.bottom, 13)
     }
 
-    private func tab(_ value: NotchPage, name: String, symbol: String) -> some View {
+    private func tab(_ value: NotchPage, name: String, symbol: String, iconOnly: Bool = false) -> some View {
         Button { select(value) } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(page == value || (value == .sound && soundPlaying) ? Color.notchBlue : secondary)
-                Text(name).font(.system(size: 12, weight: .semibold))
+                if !iconOnly { Text(name).font(.system(size: 12, weight: .semibold)) }
             }
             .padding(.horizontal, 8).frame(height: 26)
             .foregroundStyle(page == value ? Color.white : secondary)
@@ -215,6 +222,7 @@ struct NotchSurface: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(name).help(name)
         .accessibilityAddTraits(page == value ? .isSelected : [])
     }
 

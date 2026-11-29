@@ -8,11 +8,12 @@ While music plays, the closed notch shows the player’s icon on the left and fo
 
 Download the universal app from the [latest release](https://github.com/g4nesh/notch-app/releases/latest), unzip it, move **Notch.app** into Applications, and open it. It supports macOS 13 or later on Apple silicon and Intel. The downloadable build has an ad hoc signature. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
-- **Hover** over the camera housing for a short, scrollable Activity preview. Pin it for a taller history view. Hover over either playback wing to see Sound. Move away to collapse. On a display without a camera cutout, use the top-center handle.
-- **Click** the notch, the little screen icon in the menu bar, or the Dock icon to open the panel. The pin keeps it open while you work. Right-click the menu-bar icon for enable, pause reminders, and open-at-login controls.
-- **Activity** shows each running project's elapsed time and latest tool step, plus the 40 most recent completions. Hover opens the panel without taking keyboard focus. Clicking a finished turn pins its result and opens the editor. Return adds a line, and **⌘Return** or the send arrow submits.
+- **Hover** over the camera housing for a short, scrollable Activity preview. Use the expand arrows for a taller history view. Hover over either playback wing to see Sound. Move away to collapse. On a display without a camera cutout, use the top-center handle.
+- **Click** the notch, the little screen icon in the menu bar, or the Dock icon to open the panel. The panel closes after the pointer leaves, including after clicking a result or switching tabs. A menu or Dock opening gives you time to reach it. Right-click the menu-bar icon for enable, pause reminders, and open-at-login controls.
+- **Activity** shows each running project's elapsed time and latest tool step, plus the 40 most recent completions. Hover opens the panel without taking keyboard focus. Clicking a finished turn opens its result and editor. Unsent text stays with the turn when you move away. Return adds a line, and **⌘Return** or the send arrow submits.
 - **Replies** use the installed Codex or Claude Code client, with the original conversation and project. When an open Codex window owns a conversation, the notch can queue the message with that window and wait for its answer. If you later switch back to a Claude terminal that stayed open, resume the session there to load your notch turns before typing again. [Claude Code session behavior](https://code.claude.com/docs/en/sessions#branch-a-session)
-- **Sound** shows the current song and artist from Spotify or Apple Music, with previous, play/pause, and next controls. macOS may ask to let the notch control the player the first time you connect. Click the player icon or the bars to pin Sound. Pausing settles the bars for three seconds before the wings retract. Other audio uses a speaker icon. With Reduce Motion enabled the playback bars stay still. The output row controls the current device’s volume and mute when the hardware supports them.
+- **Sound** shows the current song and artist from Spotify or Apple Music, with previous, play/pause, and next controls. macOS may ask to let the notch control the player the first time you connect. Click the player icon or bars to open Sound. Pausing settles the bars for three seconds before the wings retract. On macOS 14.2 or later Chrome, ChatGPT and other identifiable audio apps appear with their own icons. Open Sound to see simultaneous sources. Unidentified output uses a speaker icon. With Reduce Motion enabled the playback bars stay still. The output row controls the current device’s volume and mute when the hardware supports them.
+- **Apps** (the bell) shows upcoming calendar events and the latest visible app banner. Its shortcuts open ChatGPT Dots, Messages, and Google Calendar. In settings, paste a conversation link from Squire to open that Dot directly.
 - **Shelf** holds files for later. Drag files from Finder to the notch, or use **Choose files**. Drag an item out, reveal it in Finder, or remove its reference with the × button. The shelf persists across launches.
 - The battery indicator shows the Mac’s own charge level. The panel respects Reduce Motion and keeps keyboard focus in your current app when opened by hovering.
 
@@ -24,6 +25,12 @@ Open the sliders in the notch or right-click its menu-bar icon and choose **Sett
 | --- | --- |
 | Codex | Enabled on launch. **Reading local sessions** confirms the notch can see the local Codex session directory. Connect or disconnect it here. |
 | Claude Code | Start a fresh local Code session or check `/hooks` in the CLI after connecting. |
+
+In **Settings & diagnostics → Apps**, connect **Calendar** and allow calendar access. The bell shows timed events in the next 24 hours and gives a reminder five minutes before each one. Click a reminder to open the event in Calendar. If your Google account is only in Chrome, use **Set up a Google calendar account** and enable Calendars for that account in macOS Internet Accounts. [Google Calendar sync instructions](https://support.google.com/calendar/answer/99358)
+
+Connect **App notification banners** and allow **Notch** under **System Settings → Privacy & Security → Accessibility**. The notch mirrors new visible macOS banners, including Messages, ChatGPT, and apps such as Slack. The app reads the preview text macOS exposes and keeps the latest banner in memory. Focus, per-app banner settings, and hidden previews still apply. The original macOS banners follow your system settings.
+
+To start both macOS permission requests from the installed app when it is quit, use `open -a Notch --args --connect-apps`.
 
 With Spotify open, choose **Sound → Connect** to authorize playback controls. To open the same setup on a fresh launch from Terminal, use `open -a Notch --args --connect-spotify`.
 

@@ -4,24 +4,30 @@ import Testing
 
 @Test func hoverOpensAfterDwellAndClosesAfterGrace() {
     var hover = NotchHover()
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 0) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 0.15) == .show)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 1) == nil)
-    #expect(hover.action(inside: true, expanded: true, pinned: false, at: 1.3) == nil)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 2) == nil)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 2.39) == .close)
+    #expect(hover.action(inside: true, expanded: false, at: 0) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 0.15) == .show)
+    #expect(hover.action(inside: false, expanded: true, at: 1) == nil)
+    #expect(hover.action(inside: true, expanded: true, at: 1.3) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 2) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 2.39) == .close)
 }
 
-@Test func pinnedPanelStaysOpenAndDismissalWaitsForPointerToLeave() {
-    var hover = NotchHover()
-    #expect(hover.action(inside: false, expanded: true, pinned: true, at: 0) == nil)
-    #expect(hover.action(inside: false, expanded: true, pinned: true, at: 3) == nil)
+@Test func menuOpeningWaitsForEntryThenClosesOnExit() {
+    var hover = NotchHover(waitingForEntry: true)
+    #expect(hover.action(inside: false, expanded: true, at: 0) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 1.8) == nil)
+    #expect(hover.action(inside: true, expanded: true, at: 2) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 3.2) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 3.45) == .close)
+    var unattended = NotchHover(waitingForEntry: true)
+    #expect(unattended.action(inside: false, expanded: true, at: 0) == nil)
+    #expect(unattended.action(inside: false, expanded: true, at: 2.6) == .close)
     hover.requiresExit = true
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 4) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 5) == nil)
-    #expect(hover.action(inside: false, expanded: false, pinned: false, at: 6) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 7) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 7.2) == .show)
+    #expect(hover.action(inside: true, expanded: false, at: 4) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 5) == nil)
+    #expect(hover.action(inside: false, expanded: false, at: 6) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 7) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 7.2) == .show)
 }
 
 @Test func resizingReversesWithoutAJumpAndSettles() {
@@ -76,7 +82,7 @@ import Testing
     }, onShowActivity: { pinned in
         shown = true
         #expect(!pinned)
-        controller?.showHistory([], pinned: pinned)
+        controller?.showHistory([], fullHeight: pinned)
     }, onSettings: {})
     defer { controller?.setEnabled(false); controller = nil }
     // Sample the native window itself so an opacity-only or instant resize fails.

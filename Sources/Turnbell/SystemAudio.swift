@@ -2,12 +2,51 @@ import AudioToolbox
 import CoreAudio
 import SwiftUI
 
+/// The visible application that owns an output stream, including streams opened by nested helpers.
+struct AppAudioSource: Equatable, Identifiable {
+    let bundleID: String
+    let name: String
+    let url: URL
+    var id: String { bundleID }
+
+    static func outerApplication(at path: URL?) -> URL? {
+        guard var current = path, current.isFileURL else { return nil }
+        var owner: URL?
+        while current.path.count > 1 {
+            if current.pathExtension.lowercased() == "app" { owner = current }
+            current.deleteLastPathComponent()
+        }
+        return owner
+    }
+
+    static func resolve(bundleID: String?, pid: pid_t) -> Self? {
+        let running = pid > 0 ? NSRunningApplication(processIdentifier: pid) : nil
+        var path = running?.bundleURL ?? running?.executableURL
+        if path == nil, pid > 0 {
+            // Non-GUI audio services (including Chromium utility processes) may have no NSRunningApplication.
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+            if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
+                path = URL(fileURLWithPath: String(cString: buffer))
+            }
+        }
+        let installed = outerApplication(at: path) ?? bundleID.flatMap {
+            outerApplication(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0))
+        }
+        guard let url = installed, let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { return nil }
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
+                   bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ??
+                   url.deletingPathExtension().lastPathComponent
+        return .init(bundleID: id, name: name, url: url)
+    }
+}
+
 /// Observe output activity and controls through the hardware abstraction layer. No audio samples are read.
 @MainActor
 final class SystemAudio: ObservableObject {
     static let shared = SystemAudio()
     @Published private(set) var isPlaying = false
     @Published private(set) var outputPlayers = Set<MediaPlayer>()
+    @Published private(set) var outputApps: [AppAudioSource] = []
     @Published private(set) var hasOtherOutput = false
     @Published private(set) var outputName = "Audio output"
     @Published private(set) var volume: Float?
@@ -22,6 +61,7 @@ final class SystemAudio: ObservableObject {
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
     private var reconcile: Timer?
+    private var appCache: [AudioObjectID: AppAudioSource] = [:]
 
     init() {
         configure()
@@ -43,6 +83,7 @@ final class SystemAudio: ObservableObject {
     }
 
     private func configure() {
+        appCache.removeAll()
         for (object, var address, listener) in listeners {
             AudioObjectRemovePropertyListenerBlock(object, &address, .main, listener)
         }
@@ -83,20 +124,34 @@ final class SystemAudio: ObservableObject {
         if volume != level { volume = level }
         if isMuted != muted { isMuted = muted }
         var players = Set<MediaPlayer>()
+        var apps: [String: AppAudioSource] = [:]
         var other = false
         if #available(macOS 14.2, *) {
             let running = Self.address(kAudioProcessPropertyIsRunningOutput)
             for process in audioProcesses() where scalar(process, running, default: UInt32(0)) != 0 {
-                if let player = MediaPlayer.audioSource(bundleID: bundleID(of: process)) {
+                let id = bundleID(of: process)
+                if let player = MediaPlayer.audioSource(bundleID: id) {
+                    players.insert(player)
+                    continue
+                }
+                let app = appCache[process] ?? AppAudioSource.resolve(bundleID: id,
+                    pid: scalar(process, Self.address(kAudioProcessPropertyPID), default: Int32(0)))
+                if let app { appCache[process] = app }
+                if let player = MediaPlayer.audioSource(bundleID: app?.bundleID) {
                     players.insert(player)
                 } else {
                     other = true
+                    if let app { apps[app.bundleID] = app }
                 }
             }
         } else {
             other = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
         }
         if outputPlayers != players { outputPlayers = players }
+        // Newly active apps take the compact wing first. Reconciliation keeps that order stable.
+        let continuing = outputApps.compactMap { apps.removeValue(forKey: $0.bundleID) }
+        let ordered = apps.values.sorted { $0.bundleID < $1.bundleID } + continuing
+        if outputApps != ordered { outputApps = ordered }
         if hasOtherOutput != other { hasOtherOutput = other }
         let playing = other || !players.isEmpty
         if isPlaying != playing { isPlaying = playing }

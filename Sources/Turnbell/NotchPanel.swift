@@ -3,14 +3,21 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-enum NotchPage { case activity, sound, shelf }
+enum NotchPage { case activity, sound, shelf, apps }
 enum NotchContent {
-    case idle, completion(CompletionEvent), activity, conversation(CompletionEvent)
+    case idle, completion(CompletionEvent), appReminder(DesktopReminder), activity, conversation(CompletionEvent)
 
     var expanded: Bool {
         switch self {
         case .activity, .conversation: return true
-        case .idle, .completion: return false
+        case .idle, .completion, .appReminder: return false
+        }
+    }
+
+    var isReminder: Bool {
+        switch self {
+        case .completion, .appReminder: return true
+        default: return false
         }
     }
 
@@ -18,6 +25,7 @@ enum NotchContent {
         switch self {
         case .idle: return "idle"
         case .completion(let event): return "completed-" + event.id.uuidString
+        case .appReminder(let reminder): return "app-" + reminder.id
         case .activity: return "activity"
         case .conversation(let event): return "reply-" + event.id.uuidString
         }
@@ -56,6 +64,9 @@ struct NotchLayout {
         case .completion(let event):
             width = max(310, cameraWidth + 211)
             height = headerHeight + (event.summary?.isEmpty == false ? 62 : 43)
+        case .appReminder:
+            width = max(335, cameraWidth + 211)
+            height = headerHeight + 60
         case .conversation(let event):
             width = max(430, cameraWidth + 230)
             let contentWidth = min(screen.frame.width, width) - 44
@@ -68,6 +79,8 @@ struct NotchLayout {
             width = max(390, cameraWidth + 218)
             let rows: CGFloat
             switch page {
+            case .apps:
+                rows = hoverPreview ? 154 : 186
             case .shelf:
                 rows = 176
             case .sound:
@@ -94,6 +107,7 @@ struct NotchHover {
     var since: TimeInterval?
     var outsideSince: TimeInterval?
     var requiresExit = false
+    var waitingForEntry = false
 
     static func activationFrame(for content: NotchContent, presented: CGRect, target: CGRect,
                                 unnotchedScreenTop: CGFloat?) -> CGRect {
@@ -106,13 +120,15 @@ struct NotchHover {
                       height: top - padded.minY + 2)
     }
 
-    mutating func action(inside: Bool, expanded: Bool, pinned: Bool, at now: TimeInterval) -> Action? {
+    mutating func action(inside: Bool, expanded: Bool, at now: TimeInterval) -> Action? {
         if !inside { requiresExit = false }
         if expanded {
             since = nil
-            guard !pinned, !inside else { outsideSince = nil; return nil }
+            if inside { waitingForEntry = false; outsideSince = nil; return nil }
+            // A menu or Dock click may start far from the camera. Allow time to reach it.
+            let grace = waitingForEntry ? 2.5 : 0.23
             if let start = outsideSince {
-                if now - start >= 0.23 { outsideSince = nil; return .close }
+                if now - start >= grace { outsideSince = nil; return .close }
             } else { outsideSince = now }
         } else {
             outsideSince = nil
@@ -126,9 +142,9 @@ struct NotchHover {
 }
 
 private final class NotchWindow: NSPanel {
-    var pinned = false
+    var acceptsKeyboard = false
     var dismiss: (() -> Void)?
-    override var canBecomeKey: Bool { pinned }
+    override var canBecomeKey: Bool { acceptsKeyboard }
     override var canBecomeMain: Bool { false }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     override func cancelOperation(_ sender: Any?) { dismiss?() }
@@ -147,7 +163,7 @@ private extension NotchSurface {
     var transitionKey: String {
         if case .idle = content, let compactPlayback {
             // Play-to-pause keeps the same bar layers during the pause grace period.
-            return "idle-" + (compactPlayback.player?.rawValue ?? "audio")
+            return "idle-" + (compactPlayback.player?.rawValue ?? compactPlayback.app?.bundleID ?? "audio")
         }
         return content.transitionID
     }
@@ -297,7 +313,7 @@ final class NotchPanelController: NSObject {
         }
     }
     private var page = NotchPage.activity
-    private var pinned = false
+    private var fullHeight = false
     private var hover = NotchHover()
     private var history: [CompletionEvent] = []
     private var activities: [ActivitySession] = []
@@ -311,8 +327,8 @@ final class NotchPanelController: NSObject {
     private(set) var isHoverEnabled = false
     private(set) var lastHoverOpenedAt: Date?
 
-    var isReadingCompletion: Bool {
-        guard case .completion = content, panel.isVisible else { return false }
+    var isReadingReminder: Bool {
+        guard content.isReminder, panel.isVisible else { return false }
         return activationFrame().contains(NSEvent.mouseLocation)
     }
 
@@ -356,7 +372,7 @@ final class NotchPanelController: NSObject {
         if player != nil || audio.hasOtherOutput {
             pauseExpiry?.cancel()
             pauseExpiry = nil
-            setPlayback(.init(player: player, playing: true))
+            setPlayback(.init(player: player, playing: true, app: player == nil ? audio.outputApps.first : nil))
         } else if let track = media.nowPlaying, !track.isPlaying, compactPlayback?.player == track.player {
             // Boring Notch's default pause grace is three seconds. Keep the player
             // clickable during that interval, with restful bars rather than a loop.
@@ -392,7 +408,7 @@ final class NotchPanelController: NSObject {
             cancelResize()
             content = .idle
             page = .activity
-            pinned = false
+            fullHeight = false
             panel.orderOut(nil)
             return
         }
@@ -414,22 +430,26 @@ final class NotchPanelController: NSObject {
         hoverTimer = timer
     }
 
-    func showCompletion(_ event: CompletionEvent) {
+    func showCompletion(_ event: CompletionEvent) { showReminder(.completion(event)) }
+
+    func showAppReminder(_ reminder: DesktopReminder) { showReminder(.appReminder(reminder)) }
+
+    private func showReminder(_ next: NotchContent) {
         guard isHoverEnabled else { return }
-        content = .completion(event)
+        content = next
         page = .activity
-        pinned = false
-        hover = NotchHover()
+        fullHeight = false
+        hover = NotchHover(waitingForEntry: !activationFrame().contains(NSEvent.mouseLocation))
         refresh()
     }
 
-    func showHistory(_ events: [CompletionEvent], pinned: Bool = true) {
+    func showHistory(_ events: [CompletionEvent], fullHeight: Bool = true) {
         guard isHoverEnabled else { return }
         history = events
         conversations.update(history: events)
         content = .activity
-        self.pinned = pinned
-        hover = NotchHover()
+        self.fullHeight = fullHeight
+        hover = NotchHover(waitingForEntry: fullHeight && !activationFrame().contains(NSEvent.mouseLocation))
         refresh()
     }
 
@@ -448,7 +468,7 @@ final class NotchPanelController: NSObject {
 
     func hide() {
         content = .idle
-        pinned = false
+        fullHeight = false
         page = .activity
         hover = NotchHover()
         refresh()
@@ -477,14 +497,17 @@ final class NotchPanelController: NSObject {
         }
         // The completion itself opens its exact result. Keep that click target in
         // place while the pointer rests on it, including during the resize.
-        if case .completion = content { scheduleHoverSampling(responsive: false); return }
         let frame = activationFrame()
         let inside = frame.contains(point)
-        let action = hover.action(inside: inside, expanded: content.expanded, pinned: pinned,
+        if content.isReminder && hover.waitingForEntry && !inside {
+            scheduleHoverSampling(responsive: false)
+            return // Untouched reminders use the delegate’s display timeout.
+        }
+        let action = hover.action(inside: inside, expanded: content.expanded || content.isReminder,
                                   at: ProcessInfo.processInfo.systemUptime)
         let movingNearby = previousPointer != point && frame.insetBy(dx: -40, dy: -28).contains(point)
         previousPointer = point
-        scheduleHoverSampling(responsive: !pinned && (movingNearby || hover.since != nil || hover.outsideSince != nil))
+        scheduleHoverSampling(responsive: movingNearby || hover.since != nil || (hover.outsideSince != nil && !hover.waitingForEntry))
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
@@ -499,7 +522,7 @@ final class NotchPanelController: NSObject {
 
     private func showResult(_ event: CompletionEvent) {
         if !content.expanded { onShowActivity(true) } // Retire the reminder's dismissal timer.
-        pinned = true
+        fullHeight = true
         hover = NotchHover()
         conversations.open(event)
         content = .conversation(event)
@@ -524,9 +547,8 @@ final class NotchPanelController: NSObject {
         onShowActivity(true)
     }
 
-    private func togglePin() {
-        pinned.toggle()
-        hover = NotchHover()
+    private func toggleHeight() {
+        fullHeight.toggle()
         refresh()
     }
 
@@ -537,10 +559,10 @@ final class NotchPanelController: NSObject {
             return
         }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
-                                 recent: history.count, hasPlayback: compactPlayback != nil, hoverPreview: !pinned)
-        let surface = NotchSurface(content: content, layout: layout, page: page, pinned: pinned,
+                                 recent: history.count, hasPlayback: compactPlayback != nil, hoverPreview: !fullHeight)
+        let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, history: history, select: { [weak self] in self?.select($0) },
-            togglePin: { [weak self] in self?.togglePin() }, dismiss: onDismiss,
+            toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
             open: { [weak self] in self?.onShowActivity(true) }, settings: onSettings,
             openShelf: { [weak self] in
                 guard let self else { return }
@@ -549,7 +571,7 @@ final class NotchPanelController: NSObject {
             }, showResult: { [weak self] in self?.showResult($0) },
             backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations,
             media: media, audio: audio, openSound: { [weak self] in self?.openSound() }, compactPlayback: compactPlayback)
-        panel.pinned = content.expanded && pinned
+        panel.acceptsKeyboard = content.expanded && fullHeight
         let anchored = abs(targetFrame.midX - layout.frame.midX) < 1 &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
         let animated = panel.isVisible && anchored && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -575,6 +597,7 @@ final class NotchPanelController: NSObject {
             cancelResize()
             targetFrame = layout.frame
             panel.setFrame(layout.frame, display: true)
+            returnKeyboardIfCollapsed()
         } else if targetFrame != layout.frame {
             let now = CACurrentMediaTime()
             let current = resize?.sample(at: now)
@@ -610,11 +633,20 @@ final class NotchPanelController: NSObject {
         if tick.finished {
             panel.setFrame(targetFrame, display: true)
             cancelResize()
+            returnKeyboardIfCollapsed()
         } else {
             let size = tick.size
             panel.setFrame(CGRect(x: targetFrame.midX - size.width / 2, y: targetFrame.maxY - size.height,
                                   width: size.width, height: size.height), display: true)
         }
+    }
+
+    private func returnKeyboardIfCollapsed() {
+        // A reply editor can make the nonactivating panel key. Ordering it out
+        // releases AppKit’s keyboard focus; restore only the compact, non-key overlay.
+        guard case .idle = content, panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
     }
 
     private func cancelResize() {

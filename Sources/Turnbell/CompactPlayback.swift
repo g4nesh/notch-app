@@ -2,10 +2,10 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// A nil player represents output from a source without its own music integration.
 struct CompactPlayback: Equatable {
     let player: MediaPlayer?
     let playing: Bool
+    var app: AppAudioSource? = nil
 }
 
 /// The space between the two wings is reserved for the physical camera.
@@ -29,6 +29,7 @@ struct CompactPlaybackMetrics {
 struct PlayerMark: View {
     let player: MediaPlayer?
     let size: CGFloat
+    var app: AppAudioSource? = nil
 
     private static let icons: [MediaPlayer: NSImage] = {
         var result: [MediaPlayer: NSImage] = [:]
@@ -40,9 +41,21 @@ struct PlayerMark: View {
         return result
     }()
 
+    private static let appIcons = NSCache<NSURL, NSImage>()
+
+    private var icon: NSImage? {
+        if let player { return Self.icons[player] }
+        guard let app else { return nil }
+        let key = app.url as NSURL
+        if let cached = Self.appIcons.object(forKey: key) { return cached }
+        let icon = NSWorkspace.shared.icon(forFile: app.url.path)
+        Self.appIcons.setObject(icon, forKey: key)
+        return icon
+    }
+
     var body: some View {
         Group {
-            if let player, let image = Self.icons[player] {
+            if let image = icon {
                 Image(nsImage: image).resizable().renderingMode(.original)
                     .interpolation(.high).scaledToFit()
             } else {

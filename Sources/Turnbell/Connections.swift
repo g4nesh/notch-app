@@ -263,6 +263,8 @@ private final class ConnectionsModel: ObservableObject {
 @MainActor
 private struct ConnectionsView: View {
     @ObservedObject var model: ConnectionsModel
+    @ObservedObject private var calendar = CalendarIntegration.shared
+    @ObservedObject private var notices = DesktopApps.notices
     private let accent = Color.notchBlue
     private let muted = Color(white: 0.65)
 
@@ -270,8 +272,7 @@ private struct ConnectionsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Activity settings").font(.system(size: 25, weight: .semibold))
-                    Text("Local agents and notch verification").font(.callout).foregroundStyle(muted)
+                    Text("Notch settings").font(.system(size: 25, weight: .semibold))
                 }
                 Spacer()
                 Button(action: model.refresh) {
@@ -284,7 +285,45 @@ private struct ConnectionsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    sectionTitle("Connections")
+                    sectionTitle("Apps")
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Calendar").fontWeight(.semibold)
+                                Text(calendar.statusText).font(.caption).foregroundStyle(muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            if let title = calendar.actionTitle { Button(title) { calendar.connect() } }
+                            if calendar.enabled {
+                                Button("Disconnect") {
+                                    calendar.disconnect()
+                                }
+                            }
+                        }
+                        Button("Set up a Google calendar account") { calendar.openGoogleAccounts() }
+                            .buttonStyle(.link).font(.caption)
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("App notification banners").fontWeight(.semibold)
+                                Text(notices.status).font(.caption).foregroundStyle(muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            if !notices.enabled || !notices.hasAccess {
+                                Button(notices.enabled ? "Allow access" : "Connect") { notices.connect() }
+                            }
+                            if notices.enabled { Button("Disconnect") { notices.disconnect() } }
+                        }
+                        Text("Shows visible banners from Messages, ChatGPT and other apps in the notch.")
+                            .font(.caption).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+                        if ChatGPTDot.applicationURL != nil {
+                            Divider()
+                            DotLinkSettings()
+                        }
+                    }.padding(14).modifier(PanelCard())
+                    sectionTitle("Agents")
                     VStack(spacing: 0) {
                         providerRow(.codex)
                         Divider()
@@ -393,5 +432,33 @@ private struct PanelCard: ViewModifier {
         content
             .background(RoundedRectangle(cornerRadius: 13).fill(.white.opacity(0.045)))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.075)))
+    }
+}
+
+@MainActor private struct DotLinkSettings: View {
+    @AppStorage(ChatGPTDot.preferenceKey) private var saved = ""
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("ChatGPT Dots").fontWeight(.semibold)
+            Text("Paste Squire’s link to open that Dot directly. An empty field opens Dots home.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                TextField("ChatGPT Dot link", text: $draft).onSubmit(save)
+                Button("Save", action: save).disabled(draft == saved)
+            }
+            if invalid { Text("Use the conversation link copied from ChatGPT Dots.").font(.caption).foregroundStyle(.orange) }
+        }.onAppear { draft = saved }
+    }
+
+    private func save() {
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.isEmpty || ChatGPTDot.conversationURL(from: value) != nil else { invalid = true; return }
+        invalid = false
+        // Keep only the validated Dot link on this Mac.
+        saved = value.isEmpty ? "" : ChatGPTDot.conversationURL(from: value)?.absoluteString ?? ""
+        draft = saved
     }
 }

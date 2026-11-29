@@ -23,12 +23,12 @@ import Testing
 
 @Test func briefCrossingsCancelHoverAndExit() {
     var hover = NotchHover()
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 0) == nil)
-    #expect(hover.action(inside: false, expanded: false, pinned: false, at: 0.10) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 0.20) == nil)
-    #expect(hover.action(inside: true, expanded: false, pinned: false, at: 0.32) == .show)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 0.40) == nil)
-    #expect(hover.action(inside: true, expanded: true, pinned: false, at: 0.60) == nil)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 0.70) == nil)
-    #expect(hover.action(inside: false, expanded: true, pinned: false, at: 0.94) == .close)
+    #expect(hover.action(inside: true, expanded: false, at: 0) == nil)
+    #expect(hover.action(inside: false, expanded: false, at: 0.10) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 0.20) == nil)
+    #expect(hover.action(inside: true, expanded: false, at: 0.32) == .show)
+    #expect(hover.action(inside: false, expanded: true, at: 0.40) == nil)
+    #expect(hover.action(inside: true, expanded: true, at: 0.60) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 0.70) == nil)
+    #expect(hover.action(inside: false, expanded: true, at: 0.94) == .close)
 }

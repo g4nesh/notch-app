@@ -15,15 +15,17 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     private var history: [CompletionEvent] = []
     private var active: [ActivitySession] = []
     private var waiting: [CompletionEvent] = []
+    private var appQueue: [DesktopReminder] = []
+    private var displayedApp: DesktopReminder?
     private var dismissal: DispatchWorkItem?
     private var visible: Display = .hidden
     private let connections = ConnectionsController()
     private lazy var panel = NotchPanelController(
-        onDismiss: { [weak self] in self?.dismiss() },
-        onShowActivity: { [weak self] pinned in self?.showActivity(pinned: pinned) },
+        onDismiss: { [weak self] in self?.dismiss(clearQueue: true) },
+        onShowActivity: { [weak self] fullHeight in self?.showActivity(fullHeight: fullHeight) },
         onSettings: { [weak self] in self?.showConnections() })
 
-    private enum Display { case hidden, completion, activity }
+    private enum Display { case hidden, completion, appReminder, activity }
     private var paused: Bool { defaults.bool(forKey: "pauseReminders") }
     private var enabled: Bool { !defaults.bool(forKey: "notchDisabled") }
 
@@ -57,6 +59,12 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             self.configureCodex()
         }
         configureCodex()
+        DesktopApps.notices.onNotice = { [weak self] in self?.receive(.notice($0)) }
+        DesktopApps.notices.onClear = { [weak self] in self?.clearAppReminders(notices: true) }
+        CalendarIntegration.shared.onReminder = { [weak self] in self?.receive(.calendar($0)) }
+        CalendarIntegration.shared.onClear = { [weak self] in self?.clearAppReminders(notices: false) }
+        if enabled { DesktopApps.notices.start() }
+        CalendarIntegration.shared.start()
         // Login launches stay quiet. A deliberate launch opens the panel immediately.
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)
         let checkOnLaunch = CommandLine.arguments.contains("--check")
@@ -68,7 +76,12 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             }.value
             if checkOnLaunch { runCheck() }
         }
-        if CommandLine.arguments.contains("--connect-spotify") {
+        if CommandLine.arguments.contains("--connect-apps") {
+            showConnections()
+            CalendarIntegration.shared.connect { DesktopApps.notices.connect() }
+        } else if CommandLine.arguments.contains("--connections") {
+            showConnections()
+        } else if CommandLine.arguments.contains("--connect-spotify") {
             if !enabled { setEnabled(true) }
             panel.openSound()
             MediaController.shared.connect(.spotify)
@@ -141,8 +154,37 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showNext() {
-        guard visible == .hidden, enabled, !waiting.isEmpty else { return }
-        present(waiting.removeFirst())
+        guard visible == .hidden, enabled, !paused else { return }
+        if !waiting.isEmpty {
+            present(waiting.removeFirst())
+            return
+        }
+        appQueue.removeAll { $0.validUntil <= Date() }
+        guard !appQueue.isEmpty else { return }
+        let next = appQueue.removeFirst()
+        displayedApp = next
+        visible = .appReminder
+        panel.showAppReminder(next)
+        scheduleDismissal(after: 5)
+    }
+
+    private func receive(_ reminder: DesktopReminder) {
+        guard enabled, !paused, visible != .activity, reminder.validUntil > Date() else { return }
+        appQueue.removeAll { $0.id == reminder.id || $0.validUntil <= Date() }
+        appQueue.append(reminder)
+        if appQueue.count > 4 { appQueue.removeFirst(appQueue.count - 4) }
+        showNext()
+    }
+
+    private func clearAppReminders(notices: Bool) {
+        func matches(_ reminder: DesktopReminder) -> Bool {
+            switch reminder {
+            case .notice: return notices
+            case .calendar: return !notices
+            }
+        }
+        appQueue.removeAll(where: matches)
+        if let displayedApp, matches(displayedApp) { dismiss() }
     }
 
     private func present(_ event: CompletionEvent) {
@@ -154,34 +196,42 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
 
     private func scheduleDismissal(after seconds: TimeInterval) {
         let timer = DispatchWorkItem { [weak self] in
-            guard let self, self.visible == .completion else { return }
-            if self.panel.isReadingCompletion { self.scheduleDismissal(after: 1) }
+            guard let self, self.visible == .completion || self.visible == .appReminder else { return }
+            if self.panel.isReadingReminder { self.scheduleDismissal(after: 1) }
             else { self.dismiss() }
         }
         dismissal = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
     }
 
-    private func dismiss() {
+    private func dismiss(clearQueue: Bool = false) {
         dismissal?.cancel()
         dismissal = nil
         visible = .hidden
-        if waiting.isEmpty { panel.hide() } else { showNext() }
+        displayedApp = nil
+        if clearQueue {
+            waiting.removeAll()
+            appQueue.removeAll()
+        }
+        panel.hide()
+        showNext()
     }
 
-    private func showActivity(pinned: Bool) {
+    private func showActivity(fullHeight: Bool) {
         guard enabled else { return }
         dismissal?.cancel()
         dismissal = nil
         waiting.removeAll()
+        appQueue.removeAll()
+        displayedApp = nil
         visible = .activity
-        panel.showHistory(history, pinned: pinned)
+        panel.showHistory(history, fullHeight: fullHeight)
         syncDiagnostics()
     }
 
     @objc private func openNotch() {
         if !enabled { setEnabled(true) }
-        showActivity(pinned: true)
+        showActivity(fullHeight: true)
     }
 
     private func syncDiagnostics() {
@@ -189,7 +239,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showConnections() {
-        dismiss()
+        dismiss(clearQueue: true)
         syncDiagnostics()
         connections.show { [weak self] source in
             guard let self else { return }
@@ -206,10 +256,10 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     private func setEnabled(_ value: Bool) {
         defaults.set(!value, forKey: "notchDisabled")
         if !value {
-            waiting.removeAll()
-            dismiss()
+            dismiss(clearQueue: true)
         }
         panel.setEnabled(value)
+        if value { DesktopApps.notices.start() } else { DesktopApps.notices.stop() }
         refreshIcon()
         syncDiagnostics()
     }
@@ -220,7 +270,8 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         defaults.set(!paused, forKey: "pauseReminders")
         if paused {
             waiting.removeAll()
-            if visible == .completion { dismiss() }
+            appQueue.removeAll()
+            if visible == .completion || visible == .appReminder { dismiss() }
         }
     }
 
@@ -284,7 +335,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         _ = entry("Run local check", #selector(runCheck))
         menu.addItem(.separator())
         entry("Enable notch", #selector(toggleEnabled)).state = enabled ? .on : .off
-        entry("Pause finish reminders", #selector(togglePause)).state = paused ? .on : .off
+        entry("Pause notch reminders", #selector(togglePause)).state = paused ? .on : .off
         let login = SMAppService.mainApp.status
         entry(login == .requiresApproval ? "Approve Open at Login…" : "Open at Login",
               #selector(toggleLogin)).state = login == .enabled ? .on : .off

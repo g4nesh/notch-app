@@ -2,11 +2,23 @@ import SwiftUI
 
 struct MediaPanel: View {
     @ObservedObject var media: MediaController
+    @ObservedObject var audio: SystemAudio
+
+    private var showingAppAudio: Bool {
+        audio.hasOtherOutput && media.compactPlayer(outputPlayers: audio.outputPlayers) == nil
+    }
+
+    private var primaryApp: AppAudioSource? {
+        showingAppAudio ? audio.outputApps.first : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                if let player = media.nowPlaying?.player {
+                if showingAppAudio {
+                    PlayerMark(player: nil, size: 32, app: primaryApp)
+                        .frame(width: 35, height: 35).accessibilityHidden(true)
+                } else if let player = media.nowPlaying?.player {
                     PlayerMark(player: player, size: 32)
                         .frame(width: 35, height: 35).accessibilityHidden(true)
                 } else {
@@ -16,7 +28,18 @@ struct MediaPanel: View {
                         .background(RoundedRectangle(cornerRadius: 9).fill(Color.notchBlue.opacity(0.13)))
                         .accessibilityHidden(true)
                 }
-                if let track = media.nowPlaying {
+                if showingAppAudio {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: primaryApp?.name ?? "System audio").font(.system(size: 13, weight: .semibold))
+                        Text("Playing audio").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if let app = primaryApp {
+                        Button("Open") { open(app) }
+                            .buttonStyle(.plain).foregroundStyle(Color.notchBlue)
+                            .font(.system(size: 11, weight: .semibold))
+                            .accessibilityLabel("Open \(app.name)")
+                    }
+                } else if let track = media.nowPlaying {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: track.title.isEmpty ? track.player.name : track.title)
                             .font(.system(size: 13, weight: .semibold))
@@ -54,9 +77,18 @@ struct MediaPanel: View {
                     }
                 }
             }
-            if let error = media.error {
+            let others = audio.outputApps.filter { $0 != primaryApp }
+            if !others.isEmpty {
+                Menu {
+                    ForEach(others) { app in Button("Open \(app.name)") { open(app) } }
+                } label: {
+                    Text("Also playing · \(others.map(\.name).joined(separator: ", "))")
+                        .font(.system(size: 10)).lineLimit(1)
+                }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.secondary)
+            } else if !showingAppAudio, let error = media.error {
                 Text(error).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
-            } else if let player = media.nowPlaying?.player, media.permissions[player] == .denied {
+            } else if !showingAppAudio, let player = media.nowPlaying?.player, media.permissions[player] == .denied {
                 Button("Allow playback controls in Automation settings") { media.openAutomationSettings() }
                     .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(Color.notchBlue)
             }
@@ -64,6 +96,10 @@ struct MediaPanel: View {
         .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 61, maxHeight: 72, alignment: .center)
         .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.055)))
         .onAppear { media.refresh() }
+    }
+
+    private func open(_ app: AppAudioSource) {
+        NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
     }
 
     private var emptyMessage: String {
