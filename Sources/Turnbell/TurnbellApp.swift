@@ -68,7 +68,11 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             }.value
             if checkOnLaunch { runCheck() }
         }
-        if !checkOnLaunch, launchReason?.enumCodeValue != keyAELaunchedAsLogInItem,
+        if CommandLine.arguments.contains("--connect-spotify") {
+            if !enabled { setEnabled(true) }
+            panel.openSound()
+            MediaController.shared.connect(.spotify)
+        } else if !checkOnLaunch, launchReason?.enumCodeValue != keyAELaunchedAsLogInItem,
                   !CommandLine.arguments.contains("--background") {
             openNotch()
         }

@@ -437,7 +437,7 @@ final class NotchPanelController: NSObject {
         refresh()
     }
 
-    private func openSound() {
+    func openSound() {
         onShowActivity(true)
         select(.sound)
     }

@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -147,6 +148,10 @@ final class MediaController: ObservableObject {
             }.value
             guard client.running(player) == pid else { return }
             permissions[player] = access
+            if command == nil {
+                let log = Logger(subsystem: "com.g4nesh.Turnbell", category: "MediaConnection")
+                log.notice("\(player.name, privacy: .public) control permission: \(String(describing: access), privacy: .public)")
+            }
             error = result
             if access == .unavailable { error = "\(player.name) is unavailable." }
         }

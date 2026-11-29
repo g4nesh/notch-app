@@ -25,6 +25,8 @@ Open the sliders in the notch or right-click its menu-bar icon and choose **Sett
 | Codex | Enabled on launch. **Reading local sessions** confirms the notch can see the local Codex session directory. Connect or disconnect it here. |
 | Claude Code | Start a fresh local Code session or check `/hooks` in the CLI after connecting. |
 
+With Spotify open, choose **Sound → Connect** to authorize playback controls. To open the same setup on a fresh launch from Terminal, use `open -a Notch --args --connect-spotify`.
+
 Settings show the Codex reader, Claude Code hook installation, the latest actual agent signal, and when the camera last detected your pointer. **Run check** sends temporary activity and finish events through both providers’ local helper paths. The live app must observe them before the check can pass. Test events stay out of activity and history. Actual provider approval and delivery are reported separately.
 
 Codex activity comes directly from the local Desktop and CLI session files. On launch, recent results appear quietly in Activity. New turns update as their files change. Claude Code sends local lifecycle hooks when a prompt starts, a tool runs, or an agent finishes. Each finished turn has one row, including when an existing Codex hook also fires. These connections cover sessions with local records on this Mac. [Claude Code hooks](https://code.claude.com/docs/en/hooks)

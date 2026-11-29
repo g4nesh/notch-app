@@ -116,3 +116,28 @@ private func appendCodex(_ data: Data, to url: URL) throws {
     #expect(stopped.last?.active.isEmpty == true)
     #expect(stopped.flatMap(\.completions).isEmpty)
 }
+
+@Test func codexSeesRunningTurnBeforeItsWriterClosesEvenWhenFileEventsAreCoalesced() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let session = UUID()
+    let path = try sampleCodexURL(home: home, session: session)
+    let sink = CodexUpdates()
+    let monitor = CodexSessionMonitor(home: home, fileEventsEnabled: false, receive: sink.add)
+    monitor.start()
+    defer { monitor.stop() }
+    let initial = try #require(sink.wait { !$0.isEmpty }.first)
+    #expect(initial.available && initial.active.isEmpty)
+    #expect(FileManager.default.createFile(atPath: path.path, contents: nil))
+    let writer = try FileHandle(forWritingTo: path)
+    defer { try? writer.close() }
+    try writer.write(contentsOf: codexLine("session_meta", ["id": session.uuidString, "cwd": "/work/live", "source": "exec"]))
+    try writer.write(contentsOf: codexLine("event_msg", ["type": "task_started", "turn_id": "live"]))
+    let working = sink.wait { $0.last?.active.first?.sessionID == session.uuidString.lowercased() }
+    #expect(working.last?.active.count == 1)
+    #expect(working.flatMap(\.completions).isEmpty)
+    try writer.write(contentsOf: codexLine("event_msg", ["type": "task_complete", "turn_id": "live", "last_agent_message": "Done."]))
+    let finished = sink.wait { $0.last?.completions.first?.summary == "Done." }
+    #expect(finished.last?.active.isEmpty == true)
+    #expect(finished.flatMap(\.completions).count == 1)
+}

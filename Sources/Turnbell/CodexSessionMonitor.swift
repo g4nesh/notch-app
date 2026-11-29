@@ -17,6 +17,7 @@ final class CodexSessionMonitor {
     private let home: URL
     private let folder: URL
     private let receive: (CodexSessionUpdate) -> Void
+    private let fileEventsEnabled: Bool
     private let queue = DispatchQueue(label: "local.notch.codex-sessions", qos: .utility)
     private var stream: FSEventStreamRef?
     private var maintenance: DispatchSourceTimer?
@@ -25,6 +26,9 @@ final class CodexSessionMonitor {
     private var lastActive: [ActivitySession]?
     private var lastAvailable: Bool?
     private var lastDiscovery = Date.distantPast
+    private var dayNumber = -1
+    private var days: [URL] = []
+    private var directorySnapshots: [URL: (stamp: Int64, names: Set<String>)] = [:]
 
     private final class StreamOwner {
         weak var monitor: CodexSessionMonitor?
@@ -38,7 +42,9 @@ final class CodexSessionMonitor {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true)
     }
 
-    init(home: URL = CodexSessionMonitor.defaultHome, receive: @escaping (CodexSessionUpdate) -> Void) {
+    init(home: URL = CodexSessionMonitor.defaultHome, fileEventsEnabled: Bool = true,
+         receive: @escaping (CodexSessionUpdate) -> Void) {
+        self.fileEventsEnabled = fileEventsEnabled
         self.home = home
         self.folder = home.appendingPathComponent("sessions", isDirectory: true).resolvingSymlinksInPath()
         self.receive = receive
@@ -51,7 +57,15 @@ final class CodexSessionMonitor {
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
-                self.refresh(discover: self.stream == nil || Date().timeIntervalSince(self.lastDiscovery) > 300)
+                if self.lastAvailable != true || access(self.folder.path, F_OK) != 0 || Date().timeIntervalSince(self.lastDiscovery) >= 300 {
+                    self.refresh()
+                } else {
+                    // FSEvents can coalesce writes until Codex closes its writer. A small
+                    // stat on known primary files and their day folders sees open writes.
+                    var candidates = Set(self.logs.compactMap { $0.value.watchGrowth ? $0.key : nil })
+                    candidates.formUnion(self.newRollouts())
+                    self.read(candidates)
+                }
             }
             // Recovery for a missing sessions folder, a dropped event or a Mac waking up.
             maintenance = timer
@@ -68,6 +82,7 @@ final class CodexSessionMonitor {
             maintenance?.cancel()
             maintenance = nil
             logs.removeAll()
+            directorySnapshots.removeAll()
             lastActive = nil
             lastAvailable = nil
         }
@@ -116,21 +131,21 @@ final class CodexSessionMonitor {
         stream = s
     }
 
-    private func refresh(discover: Bool = true) {
+    private func refresh() {
         guard started != nil else { return }
         var directory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &directory) && directory.boolValue
-        if exists, stream == nil { connect() }
+        if exists, fileEventsEnabled, stream == nil { connect() }
         if !exists {
             if let stream { Self.close(stream); self.stream = nil }
             logs.removeAll()
         }
-        let seconds = exists ? 30 : 3
-        maintenance?.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(400))
+        let seconds = exists ? 1 : 3
+        maintenance?.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(120))
         var urls = Set<URL>()
-        if exists && discover {
+        if exists {
             lastDiscovery = Date()
-            urls = Set(logs.keys).union(recentPaths())
+            urls = newRollouts(bootstrap: logs.isEmpty).union(logs.keys).union(recentPaths())
         }
         read(urls, available: exists)
     }
@@ -141,18 +156,50 @@ final class CodexSessionMonitor {
             && UUID(uuidString: String(url.deletingPathExtension().lastPathComponent.suffix(36))) != nil
     }
 
-    private func recentPaths() -> Set<URL> {
+    private func recentDays() -> [URL] {
         let now = Date()
+        let day = Int(now.timeIntervalSince1970 / 86400)
+        if day == dayNumber { return days }
+        dayNumber = day
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Include adjacent UTC dates for installs logging in local time at midnight.
+        days = [-1, 0, 1].map { offset in
+            let parts = calendar.dateComponents([.year, .month, .day], from: now.addingTimeInterval(Double(offset) * 86400))
+            return folder.appendingPathComponent(String(format: "%04d/%02d/%02d", parts.year!, parts.month!, parts.day!))
+        }
+        directorySnapshots = directorySnapshots.filter { days.contains($0.key) }
+        return days
+    }
+
+    private func newRollouts(bootstrap: Bool = false) -> Set<URL> {
+        var added = Set<URL>()
+        for leaf in recentDays() {
+            var info = stat()
+            guard lstat(leaf.path, &info) == 0 else { directorySnapshots[leaf] = nil; continue }
+            let stamp = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+            let previous = directorySnapshots[leaf]
+            if previous?.stamp == stamp { continue }
+            guard let entries = try? FileManager.default.contentsOfDirectory(atPath: leaf.path) else { continue }
+            let names = Set(entries.filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") })
+            directorySnapshots[leaf] = (stamp, names)
+            // The initial full discovery already selects the most recent files.
+            if bootstrap && previous == nil { continue }
+            for name in names.subtracting(previous?.names ?? []) {
+                let url = leaf.appendingPathComponent(name)
+                if isRollout(url) { added.insert(url) }
+            }
+        }
+        return added
+    }
+
+    private func recentPaths() -> Set<URL> {
         // The optional read-only index also finds an older conversation resumed today.
         // Session files remain the source of truth if the index layout changes.
         var urls = Set(indexedPaths().map { $0.resolvingSymlinksInPath() }.filter(isRollout))
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         var dated: [(URL, Date)] = []
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isSymbolicLinkKey]
-        for offset in 0..<2 {
-            let parts = calendar.dateComponents([.year, .month, .day], from: now.addingTimeInterval(-86400 * Double(offset)))
-            let leaf = folder.appendingPathComponent(String(format: "%04d/%02d/%02d", parts.year!, parts.month!, parts.day!))
+        for leaf in recentDays() {
             let files = (try? FileManager.default.contentsOfDirectory(at: leaf, includingPropertiesForKeys: Array(keys))) ?? []
             for file in files {
                 if let attributes = try? file.resourceValues(forKeys: keys), attributes.isSymbolicLink != true,
@@ -192,10 +239,13 @@ final class CodexSessionMonitor {
         let now = Date()
         var completed: [CompletionEvent] = []
         for url in urls {
-            guard isRollout(url), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            var info = stat()
+            // URL resource values may be cached on the same URL across timer ticks.
+            guard isRollout(url), lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
                 logs[url] = nil
                 continue
             }
+            let size = Int(info.st_size)
             if logs[url]?.offset == size { continue }
             var log = logs[url] ?? CodexRollout()
             do {
@@ -227,6 +277,7 @@ private struct CodexRollout {
     var offset = 0
     var activity: ActivitySession?
     var lastRead = Date.distantPast
+    var watchGrowth: Bool { session != nil || offset == 0 }
     private var session: String?
     private var cwd = ""
     private var project: String { String(URL(fileURLWithPath: cwd).lastPathComponent.prefix(256)) }
