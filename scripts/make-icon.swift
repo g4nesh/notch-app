@@ -41,13 +41,13 @@ func drawIcon(pixels: Int) -> CGImage {
     context.setFillColor(rgb(0x29292C))
     context.fillPath()
     context.restoreGState()
-    fillGradient(context, path: tile, colors: [rgb(0x8EBAAF), rgb(0x517587), rgb(0x233446)],
+    fillGradient(context, path: tile, colors: [rgb(0x87BAFF), rgb(0x426FA8), rgb(0x192B48)],
                  from: CGPoint(x: 165, y: 95), to: CGPoint(x: 754, y: 952))
     context.saveGState()
     context.addPath(tile)
     context.clip()
     // A softly lit desktop horizon behind the camera cutout.
-    for (index, tone) in [0x617C84, 0x3B5363, 0x293C50].enumerated() {
+    for (index, tone) in [0x537FB9, 0x355987, 0x233F66].enumerated() {
         let offset = CGFloat(index * 75)
         let ridge = CGMutablePath()
         ridge.move(to: CGPoint(x: 50, y: 650 + offset))
@@ -57,7 +57,7 @@ func drawIcon(pixels: Int) -> CGImage {
         ridge.addLine(to: CGPoint(x: 960, y: 960))
         ridge.addLine(to: CGPoint(x: 50, y: 960))
         ridge.closeSubpath()
-        fillGradient(context, path: ridge, colors: [rgb(tone), rgb(0x182C40)],
+        fillGradient(context, path: ridge, colors: [rgb(tone), rgb(0x192D49)],
                      from: CGPoint(x: 540, y: 360 + offset), to: CGPoint(x: 620, y: 990))
     }
     context.restoreGState()

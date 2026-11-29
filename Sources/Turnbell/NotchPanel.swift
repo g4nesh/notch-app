@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-enum NotchPage { case activity, shelf }
+enum NotchPage { case activity, sound, shelf }
 enum NotchContent {
     case idle, completion(CompletionEvent), activity, conversation(CompletionEvent)
 
@@ -48,7 +48,7 @@ struct NotchLayout {
         let width, height: CGFloat
         switch content {
         case .idle:
-            width = camera.map { $0.width + 36 } ?? 58
+            width = camera.map { $0.width + 52 } ?? 64
             height = camera.map { $0.height + 4 } ?? 13
         case .completion(let event):
             width = max(310, cameraWidth + 211)
@@ -64,9 +64,12 @@ struct NotchLayout {
         case .activity:
             width = max(390, cameraWidth + 218)
             let rows: CGFloat
-            if page == .shelf {
+            switch page {
+            case .shelf:
                 rows = 176
-            } else {
+            case .sound:
+                rows = 128
+            case .activity:
                 let running = active == 0 ? 57 : 21 + CGFloat(active) * 47
                 let completed = recent == 0 ? 0 : 27 + CGFloat(recent) * 40
                 rows = min(240, running + completed)
@@ -247,6 +250,8 @@ final class NotchPanelController: NSObject {
     private var targetFrame = CGRect.zero
     private var stopFrames: (() -> Void)?
     private let conversations: NotchConversationModel
+    private let media: MediaController
+    private let audio: SystemAudio
     private var content = NotchContent.idle {
         didSet {
             if case .conversation = oldValue {
@@ -275,8 +280,11 @@ final class NotchPanelController: NSObject {
     }
 
     init(onDismiss: @escaping () -> Void, onShowActivity: @escaping (Bool) -> Void,
-         onSettings: @escaping () -> Void, conversations: NotchConversationModel? = nil) {
+         onSettings: @escaping () -> Void, conversations: NotchConversationModel? = nil,
+         media: MediaController? = nil, audio: SystemAudio? = nil) {
         self.conversations = conversations ?? NotchConversationModel()
+        self.media = media ?? .shared
+        self.audio = audio ?? .shared
         self.onDismiss = onDismiss
         self.onShowActivity = onShowActivity
         self.onSettings = onSettings
@@ -399,7 +407,9 @@ final class NotchPanelController: NSObject {
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
+            let overSound = (media.isPlaying || audio.isPlaying) && point.x >= panel.frame.maxX - 26
             onShowActivity(false)
+            if overSound { select(.sound) }
         case .close: onDismiss()
         case nil: break
         }
@@ -427,6 +437,11 @@ final class NotchPanelController: NSObject {
         refresh()
     }
 
+    private func openSound() {
+        onShowActivity(true)
+        select(.sound)
+    }
+
     private func togglePin() {
         pinned.toggle()
         hover = NotchHover()
@@ -450,7 +465,8 @@ final class NotchPanelController: NSObject {
                 if !self.content.expanded { self.onShowActivity(false) }
                 if self.page != .shelf { self.select(.shelf) }
             }, showResult: { [weak self] in self?.showResult($0) },
-            backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations)
+            backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations,
+            media: media, audio: audio, openSound: { [weak self] in self?.openSound() })
         panel.pinned = content.expanded && pinned
         let anchored = abs(targetFrame.midX - layout.frame.midX) < 1 &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1

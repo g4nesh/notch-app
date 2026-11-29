@@ -262,7 +262,7 @@ struct NotchConversationView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(canSend ? Color.black : Color(white: 0.53))
                         .frame(width: 25, height: 25)
-                        .background(Circle().fill(canSend ? event.source.notchTint : Color(white: 0.17)))
+                        .background(Circle().fill(canSend ? Color.notchBlue : Color(white: 0.17)))
                 }
                 .buttonStyle(.plain).disabled(!canSend)
                 .help(active ? "Session is working" : "Send follow-up (⌘↩)")

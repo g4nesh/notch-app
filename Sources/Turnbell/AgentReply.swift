@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import NotchCore
 
 struct ReplyFailure: LocalizedError {
     let message: String
@@ -53,9 +54,11 @@ enum AgentReply {
         return nil
     }
 
+    struct Answer { let text: String; let receiptID: UUID }
+
     /// Synchronous child I/O runs off the main thread. No prompt goes through a shell or into argv.
     static func run(_ prompt: String, for event: CompletionEvent, executable: URL,
-                    requestID: UUID, environment: [String: String]) throws -> String {
+                    requestID: UUID, environment: [String: String]) throws -> Answer {
         guard let raw = event.sessionID, let session = UUID(uuidString: raw)?.uuidString.lowercased() else {
             throw ReplyFailure("This turn has no local session identifier.")
         }
@@ -99,7 +102,7 @@ enum AgentReply {
                     throw ReplyFailure("Claude did not confirm the selected conversation. Check its history before sending again.")
                 }
                 guard !body.isEmpty else { throw ReplyFailure("Claude finished without a text response.") }
-                return body
+                return Answer(text: body, receiptID: requestID)
             }
             throw child.failure(fallback: "Claude closed before confirming a reply. Check the session before sending again.")
         }
@@ -107,7 +110,7 @@ enum AgentReply {
 
     private struct WriterHeld: Error {}
 
-    private static func codexReply(prompt: String, session: String, child: ReplyProcess) throws -> String {
+    private static func codexReply(prompt: String, session: String, child: ReplyProcess) throws -> Answer {
         // Resume first, then send only after the server echoes the selected thread ID.
         // Omitting overrides preserves the thread's original model, cwd, and permissions.
         try child.send(CodexQueue.initialization)
@@ -170,7 +173,7 @@ enum AgentReply {
                 let end = items.last { $0["type"] as? String == "agentMessage" && $0["phase"] as? String != "commentary" }
                 let text = (end?["text"] as? String ?? latest).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { throw ReplyFailure("Codex finished without a text response.") }
-                return text
+                return Answer(text: text, receiptID: stableID(["codex", session, turnID]))
             default: break
             }
         }
@@ -192,7 +195,7 @@ private actor ReplyDelivery {
         guard pending.insert(key).inserted else { throw ReplyFailure("A reply to this conversation is already running.") }
         defer { pending.remove(key) }
         let id = UUID()
-        let response: String = try await withCheckedThrowingContinuation { continuation in
+        let response: AgentReply.Answer = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     guard let executable = AgentReply.executable(for: event.source) else {
@@ -205,10 +208,10 @@ private actor ReplyDelivery {
             }
         }
         do {
-            try ReplyReceipt.storeIfNeeded(id: id, for: event, result: response)
-            return response
+            try ReplyReceipt.storeIfNeeded(id: response.receiptID, for: event, result: response.text)
+            return response.text
         } catch {
-            return response + "\n\nThe reply finished, but its summary could not be saved to Recent."
+            return response.text + "\n\nThe reply finished, but its summary could not be saved to Recent."
         }
     }
 }

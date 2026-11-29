@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import NotchCore
 @testable import Turnbell
 
 private let replyTestID = "ede73ae2-beab-45cc-bfd3-a36d653f5859"
@@ -47,7 +48,8 @@ send({"method":"turn/completed","params":{"threadId":thread,"turn":{"id":"our-tu
     try withReplyClient(.codex, script: script) { event, executable in
         let text = try AgentReply.run(replyPrompt, for: event, executable: executable, requestID: UUID(),
                                       environment: ["EXPECTED": replyPrompt])
-        #expect(text == "Same thread reply")
+        #expect(text.text == "Same thread reply")
+        #expect(text.receiptID == stableID(["codex", replyTestID, "our-turn"]))
     }
 }
 
@@ -89,7 +91,8 @@ print(json.dumps({"type":"result","session_id":session,"is_error":False,"subtype
         let id = UUID()
         let result = try AgentReply.run(replyPrompt, for: event, executable: executable, requestID: id,
             environment: ["EXPECTED": replyPrompt, "EXPECTED_ID": id.uuidString.lowercased()])
-        #expect(result == "Actual answer")
+        #expect(result.text == "Actual answer")
+        #expect(result.receiptID == id)
     }
 }
 

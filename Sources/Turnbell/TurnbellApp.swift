@@ -7,6 +7,11 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var monitor: InboxMonitor?
     private var activityMonitor: ActivityMonitor?
+    private var codexMonitor: CodexSessionMonitor?
+    private var codexGeneration = 0
+    private var codexActive: [ActivitySession] = []
+    private var hookActive: [ActivitySession] = []
+    private var codexEnabled: Bool { !defaults.bool(forKey: "codexLocalTrackingDisabled") }
     private var history: [CompletionEvent] = []
     private var active: [ActivitySession] = []
     private var waiting: [CompletionEvent] = []
@@ -41,12 +46,17 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.connections.acknowledgeActivity(sessions)
-                self.active = sessions.filter { !isLocalCheckSession($0.sessionID) }
-                self.panel.updateActivities(self.active)
-                self.syncDiagnostics()
+                self.hookActive = sessions.filter { !isLocalCheckSession($0.sessionID) }
+                self.updateActivities()
             }
         }
         activityMonitor?.start()
+        connections.onCodexConnection = { [weak self] enabled in
+            guard let self else { return }
+            self.defaults.set(!enabled, forKey: "codexLocalTrackingDisabled")
+            self.configureCodex()
+        }
+        configureCodex()
         // Login launches stay quiet. A deliberate launch opens the panel immediately.
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)
         let checkOnLaunch = CommandLine.arguments.contains("--check")
@@ -64,6 +74,48 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func configureCodex() {
+        codexGeneration += 1
+        let generation = codexGeneration
+        codexMonitor?.stop()
+        codexMonitor = nil
+        codexActive = []
+        connections.codexStatus(enabled: codexEnabled, available: nil)
+        updateActivities()
+        guard codexEnabled else { return }
+        let reader = CodexSessionMonitor { [weak self] update in
+            DispatchQueue.main.async {
+                guard let self, self.codexGeneration == generation else { return }
+                self.connections.codexStatus(enabled: true, available: update.available)
+                self.codexActive = update.active
+                self.monitor?.ingest(update.completions, historical: update.historicalIDs)
+                self.updateActivities()
+            }
+        }
+        codexMonitor = reader
+        reader.start()
+    }
+
+    private func updateActivities() {
+        var sessions = [String: ActivitySession]()
+        for turn in hookActive + codexActive {
+            guard turn.source != .codex || codexEnabled else { continue }
+            let key = turn.source.rawValue + "/" + turn.sessionID.lowercased()
+            let signal = turn.updatedAt ?? turn.startedAt
+            if let last = history.first(where: {
+                $0.source == turn.source && $0.sessionID?.lowercased() == turn.sessionID.lowercased()
+            }), last.finishedAt >= signal { continue }
+            if let other = sessions[key], other.updatedAt ?? other.startedAt > signal { continue }
+            sessions[key] = turn
+        }
+        let next = sessions.values.sorted { ($0.startedAt, $0.id.uuidString) > ($1.startedAt, $1.id.uuidString) }
+        if active != next {
+            active = next
+            panel.updateActivities(next)
+        }
+        syncDiagnostics()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openNotch()
         return false
@@ -73,13 +125,13 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
 
     private func received(_ result: ImportResult, initial: Bool) {
         history = result.history
-        syncDiagnostics()
+        updateActivities()
         connections.acknowledge(result.checks)
         if visible == .activity {
             panel.updateHistory(history)
         } else if !initial && enabled && !paused {
             let cutoff = Date().addingTimeInterval(-90)
-            waiting.append(contentsOf: result.arrivals.filter { $0.finishedAt >= cutoff })
+            waiting.append(contentsOf: result.arrivals.filter { $0.finishedAt >= cutoff && ($0.source != .codex || codexEnabled) })
             showNext()
         }
     }

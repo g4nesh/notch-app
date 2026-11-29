@@ -280,7 +280,9 @@ func updateActivity(_ input: HookInput, _ provider: Provider) throws {
 func saveCompletion(_ input: HookInput, _ provider: Provider) throws {
     let id: UUID
     let env = ProcessInfo.processInfo.environment
-    if env["NOTCH_REPLY_PROVIDER"] == provider.rawValue,
+    if provider == .codex, let session = input.session, let turn = input.turn_id, !turn.isEmpty {
+        id = stableID(["codex", session.lowercased(), turn])
+    } else if env["NOTCH_REPLY_PROVIDER"] == provider.rawValue,
        let session = input.session, env["NOTCH_REPLY_SESSION_ID"] == session.lowercased(),
        let raw = env["NOTCH_REPLY_ID"], let replyID = UUID(uuidString: raw) {
         id = replyID

@@ -18,10 +18,13 @@ struct NotchSurface: View {
     let showResult: (CompletionEvent) -> Void
     let backToActivity: () -> Void
     let conversations: NotchConversationModel
+    @ObservedObject var media: MediaController
+    @ObservedObject var audio: SystemAudio
+    let openSound: () -> Void
 
     private let secondary = Color(white: 0.66)
-    private let mint = Color(red: 0.62, green: 0.91, blue: 0.76)
     private var active: Bool { !activities.isEmpty }
+    private var soundPlaying: Bool { media.isPlaying || audio.isPlaying }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,30 +40,45 @@ struct NotchSurface: View {
         }
         .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
         .foregroundStyle(Color.white)
+        .tint(.notchBlue)
         .environment(\.colorScheme, .dark)
         .onDrop(of: [.fileURL], delegate: NotchDrop(openShelf: openShelf))
     }
 
     private var handle: some View {
-        Button(action: open) {
-            ZStack(alignment: .bottom) {
-                Color.clear
-                if layout.attached {
-                    HStack {
-                        Circle().fill(active ? mint : Color(white: 0.38)).frame(width: 4, height: 4)
-                        Spacer()
-                        Circle().fill(active ? mint : Color(white: 0.38)).frame(width: 4, height: 4)
-                    }.padding(.horizontal, 11)
-                    .frame(maxHeight: .infinity)
+        ZStack(alignment: .trailing) {
+            Button(action: open) {
+                ZStack(alignment: .bottom) {
+                    Color.clear
+                    if layout.attached {
+                        HStack {
+                            Circle().fill(active ? Color.notchBlue : Color(white: 0.38)).frame(width: 4, height: 4)
+                            Spacer()
+                            if !soundPlaying {
+                                Circle().fill(active ? Color.notchBlue : Color(white: 0.38)).frame(width: 4, height: 4)
+                            }
+                        }.padding(.horizontal, 13)
+                        .frame(maxHeight: .infinity)
+                    }
+                    Capsule().fill(active ? Color.notchBlue : Color(white: 0.42))
+                        .frame(width: layout.attached ? 22 : 24, height: 2)
+                        .padding(.bottom, layout.attached ? 1 : 5)
                 }
-                Capsule().fill(active ? mint : Color(white: 0.42))
-                    .frame(width: layout.attached ? 22 : 24, height: 2)
-                    .padding(.bottom, layout.attached ? 1 : 5)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
+            if soundPlaying {
+                Button(action: openSound) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: layout.attached ? 11 : 8, weight: .semibold))
+                        .foregroundStyle(Color.notchBlue)
+                        .frame(width: 26, height: layout.frame.height)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityLabel("Open sound controls").help("Open sound controls")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
     }
 
     private func completion(_ event: CompletionEvent) -> some View {
@@ -74,7 +92,7 @@ struct NotchSurface: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Color.clear.frame(width: layout.cameraWidth)
                         HStack(spacing: 4) {
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(mint)
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.notchBlue)
                             Text("Finished").font(.system(size: 10, weight: .medium))
                         }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -110,10 +128,10 @@ struct NotchSurface: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Circle().fill(active ? mint : Color(white: 0.48)).frame(width: 5, height: 5)
+                    Circle().fill(active ? Color.notchBlue : Color(white: 0.48)).frame(width: 5, height: 5)
                     Text(active ? "\(activities.count) running" : "Idle")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(active ? mint : secondary)
+                        .foregroundStyle(active ? Color.notchBlue : secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: layout.cameraWidth)
                 PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
@@ -124,6 +142,7 @@ struct NotchSurface: View {
             .help(pinned ? "Click to unpin" : "Click to keep open")
             HStack(spacing: 4) {
                 tab(.activity, name: "Activity", symbol: "waveform.path.ecg")
+                tab(.sound, name: "Sound", symbol: soundPlaying ? "waveform" : "speaker.wave.2")
                 tab(.shelf, name: "Shelf", symbol: "tray")
                 Spacer(minLength: 2)
                 control(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin panel" : "Keep panel open",
@@ -131,9 +150,17 @@ struct NotchSurface: View {
                 control("slider.horizontal.3", label: "Settings and connection checks", action: settings)
                 control("xmark", label: "Close", action: dismiss)
             }.frame(height: 41)
-            if page == .shelf {
+            switch page {
+            case .shelf:
                 FileShelfView()
-            } else {
+            case .sound:
+                VStack(spacing: 6) {
+                    MediaPanel(media: media)
+                        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 74)
+                    SystemSoundControls(audio: audio)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+            case .activity:
                 ScrollView {
                     VStack(spacing: 0) {
                         if active {
@@ -148,7 +175,7 @@ struct NotchSurface: View {
                                     Text("No active turns reported")
                                         .font(.system(size: 13, weight: .medium))
                                     Button("Check agent connections", action: settings)
-                                        .font(.system(size: 10)).foregroundStyle(mint)
+                                        .font(.system(size: 10)).foregroundStyle(Color.notchBlue)
                                         .buttonStyle(.plain)
                                 }
                                 Spacer()
@@ -175,11 +202,12 @@ struct NotchSurface: View {
         Button { select(value) } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(page == value || (value == .sound && soundPlaying) ? Color.notchBlue : secondary)
                 Text(name).font(.system(size: 12, weight: .semibold))
             }
-            .padding(.horizontal, 10).frame(height: 26)
+            .padding(.horizontal, 8).frame(height: 26)
             .foregroundStyle(page == value ? Color.white : secondary)
-            .background(Capsule().fill(page == value ? Color(white: 0.145) : .clear))
+            .background(Capsule().fill(page == value ? Color.notchBlue.opacity(0.15) : .clear))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -191,8 +219,8 @@ struct NotchSurface: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
                 .frame(width: 24, height: 24)
-                .foregroundStyle(selected ? mint : secondary)
-                .background(Circle().fill(selected ? mint.opacity(0.13) : Color(white: 0.095)))
+                .foregroundStyle(selected ? Color.notchBlue : secondary)
+                .background(Circle().fill(selected ? Color.notchBlue.opacity(0.13) : Color(white: 0.095)))
         }
         .buttonStyle(.plain).accessibilityLabel(label).help(label)
     }
@@ -202,7 +230,7 @@ struct NotchSurface: View {
             Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(secondary)
             if let count {
                 Text("\(count)").font(.system(size: 9, weight: .medium).monospacedDigit())
-                    .foregroundStyle(mint)
+                    .foregroundStyle(Color.notchBlue)
             }
             Spacer()
         }.padding(.leading, 3).frame(height: 21)
@@ -227,12 +255,12 @@ struct NotchSurface: View {
                 let text = seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
                     : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
                 HStack(spacing: 4) {
-                    Circle().fill(mint).frame(width: 4, height: 4)
+                    Circle().fill(Color.notchBlue).frame(width: 4, height: 4)
                     Text(text).font(.system(size: 10, weight: .medium).monospacedDigit())
                 }
-                .foregroundStyle(mint)
+                .foregroundStyle(Color.notchBlue)
                 .padding(.horizontal, 7).frame(height: 20)
-                .background(Capsule().fill(mint.opacity(0.09)))
+                .background(Capsule().fill(Color.notchBlue.opacity(0.09)))
                 .accessibilityLabel("Running for \(seconds) seconds")
             }
         }

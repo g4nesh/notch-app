@@ -6,6 +6,15 @@ final class ConnectionsController {
     private var window: NSWindow?
     private let model = ConnectionsModel()
 
+    var onCodexConnection: ((Bool) -> Void)? {
+        didSet { model.onCodexConnection = onCodexConnection }
+    }
+
+    func codexStatus(enabled: Bool, available: Bool?) {
+        if model.codexEnabled != enabled { model.codexEnabled = enabled }
+        if model.codexAvailable != available { model.codexAvailable = available }
+    }
+
     func show(preview: @escaping (AgentSource) -> Void) {
         model.preview = preview
         if window == nil {
@@ -57,10 +66,19 @@ private final class ConnectionsModel: ObservableObject {
     @Published var busy = Set<AgentSource>()
     @Published var errors: [AgentSource: String] = [:]
     @Published var trust: TrustReport?
+    @Published var codexEnabled = true
+    @Published var codexAvailable: Bool?
+    var onCodexConnection: ((Bool) -> Void)?
+
+    func toggleCodex() {
+        let next = !codexEnabled
+        onCodexConnection?(next)
+        if !next && inspections[.codex]?.hasHooks == true { run("remove", for: .codex) }
+    }
     @Published var receipts: [AgentSource: String] = [:]
     @Published var lastHover: Date?
     @Published var enabled = true
-    @Published var checkStatus = "Test starts, tool activity and finishes for both agents."
+    @Published var checkStatus = "Test the local helper with sample agent events."
     @Published var checkInFlight = false
     @Published var checkPassed = false
     @Published var checkFailed = false
@@ -101,7 +119,7 @@ private final class ConnectionsModel: ObservableObject {
                 inspections[source] = inspection
                 if source == .codex {
                     trust = nil
-                    if let binary, inspection.hasHooks {
+                    if let binary, inspection.hasHooks, codexEnabled, codexAvailable == false {
                         let expected = inspection.events.filter(\.value).map(\.key)
                         trust = try? await Task.detached(priority: .utility) {
                             try HookDiagnostics.codexTrust(binary, expected: expected)
@@ -212,36 +230,32 @@ private final class ConnectionsModel: ObservableObject {
     }
 
     func state(_ source: AgentSource) -> (String, Color) {
+        if source == .codex {
+            if !codexEnabled { return ("Disconnected", .secondary) }
+            if codexAvailable == true { return ("Reading local sessions", .notchBlue) }
+            if codexAvailable == nil { return ("Looking for local sessions…", .secondary) }
+            if let trust, trust.unapproved.isEmpty, trust.disabled.isEmpty, trust.undiscovered.isEmpty,
+               inspections[source]?.isComplete == true { return ("Receiving hooks", .notchBlue) }
+            return ("Waiting for local sessions", .secondary)
+        }
         guard let scan = inspections[source] else {
             return busy.contains(source) ? ("Checking…", .secondary) : ("Unavailable", .orange)
         }
         guard scan.hasHooks else { return ("Disconnected", .secondary) }
         guard scan.isComplete else { return ("Setup incomplete", .orange) }
-        if source == .codex {
-            guard let trust else { return (busy.contains(source) ? "Checking trust…" : "Trust unknown", .orange) }
-            if !trust.unapproved.isEmpty { return ("Needs approval", .orange) }
-            if !trust.disabled.isEmpty { return ("Hooks disabled", .orange) }
-            if !trust.undiscovered.isEmpty { return ("Hook unavailable", .orange) }
-            return ("Hooks trusted", .mint)
-        }
-        return ("Hooks installed", .mint)
+        return ("Hooks installed", .notchBlue)
     }
 
     func detail(_ source: AgentSource) -> String? {
         if let error = errors[source] { return error }
+        if source == .codex {
+            if !codexEnabled || codexAvailable != false { return nil }
+            return "Open a local Codex chat to start receiving its activity."
+        }
         guard let inspection = inspections[source], inspection.hasHooks else { return nil }
         if !inspection.helper { return "Repair the connection to restore the hook helper." }
         if inspection.helperCurrent == false { return "Repair the connection to update the local helper." }
         if !inspection.missing.isEmpty { return "Missing " + inspection.missing.joined(separator: ", ") + "." }
-        guard source == .codex else { return nil }
-        guard let trust else { return busy.contains(source) ? nil : "Check trust in Codex Settings → Hooks." }
-        if !trust.unapproved.isEmpty {
-            return "Approve " + trust.unapproved.joined(separator: ", ") + " in Codex Settings → Hooks."
-        }
-        if !trust.disabled.isEmpty { return "Enable " + trust.disabled.joined(separator: ", ") + " in Codex." }
-        if !trust.undiscovered.isEmpty {
-            return "Codex did not load " + trust.undiscovered.joined(separator: ", ") + "."
-        }
         return nil
     }
 }
@@ -249,7 +263,7 @@ private final class ConnectionsModel: ObservableObject {
 @MainActor
 private struct ConnectionsView: View {
     @ObservedObject var model: ConnectionsModel
-    private let mint = Color(red: 0.62, green: 0.89, blue: 0.80)
+    private let accent = Color.notchBlue
     private let muted = Color(white: 0.65)
 
     var body: some View {
@@ -286,16 +300,16 @@ private struct ConnectionsView: View {
                             }
                             Spacer()
                             if model.lastHover != nil && model.enabled {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(mint)
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(accent)
                             }
                         }
                         Divider()
                         HStack(spacing: 10) {
                             Image(systemName: model.checkPassed ? "checkmark.circle.fill" : "waveform.path.ecg")
-                                .foregroundStyle(model.checkFailed ? Color.orange : model.checkPassed ? mint : .white)
+                                .foregroundStyle(model.checkFailed ? Color.orange : model.checkPassed ? accent : .white)
                                 .frame(width: 23)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Agent event delivery").fontWeight(.medium)
+                                Text("Local hook delivery").fontWeight(.medium)
                                 Text(model.checkStatus).font(.caption).foregroundStyle(model.checkFailed ? .orange : muted)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -340,8 +354,8 @@ private struct ConnectionsView: View {
                 Image(systemName: source == .codex ? "terminal" : "sun.max.fill")
                     .font(.system(size: 18, weight: .medium))
                     .frame(width: 35, height: 35)
-                    .foregroundStyle(source == .codex ? mint : .orange)
-                    .background(RoundedRectangle(cornerRadius: 10).fill((source == .codex ? mint : .orange).opacity(0.10)))
+                    .foregroundStyle(source == .codex ? accent : .orange)
+                    .background(RoundedRectangle(cornerRadius: 10).fill((source == .codex ? accent : .orange).opacity(0.10)))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source == .codex ? "Codex" : "Claude Code").font(.system(size: 15, weight: .semibold))
                     HStack(spacing: 5) {
@@ -350,7 +364,9 @@ private struct ConnectionsView: View {
                     }
                 }
                 Spacer()
-                if action == "Repair" {
+                if source == .codex {
+                    Button(model.codexEnabled ? "Disconnect" : "Connect") { model.toggleCodex() }
+                } else if action == "Repair" {
                     Menu("Repair") {
                         Button("Restore missing hooks") { model.run("install", for: source) }
                         Button("Disconnect") { model.run("remove", for: source) }

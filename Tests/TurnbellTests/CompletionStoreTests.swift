@@ -127,3 +127,19 @@ private func post(_ store: CompletionStore, id: UUID = UUID(), source: String = 
         #expect(!isLocalCheckSession("notch-check:arbitrary"))
     }
 }
+
+@Test func observedCodexHistoryIsQuietAndHookReceiptsStayUnique() throws {
+    try withStore { store in
+        let history = CompletionEvent(id: UUID(), source: .codex, project: "example",
+             finishedAt: .now, summary: "Previous result", sessionID: UUID().uuidString, workingDirectory: "/tmp")
+        let live = CompletionEvent(id: UUID(), source: .codex, project: "example",
+             finishedAt: .now, summary: "Live result", sessionID: UUID().uuidString, workingDirectory: "/tmp")
+        let first = try store.importFiles(observed: [history, live], historical: [history.id])
+        #expect(first.arrivals.map(\.id) == [live.id])
+        #expect(Set(first.history.map(\.id)) == [history.id, live.id])
+        try ReplyReceipt.storeIfNeeded(id: live.id, for: live, result: "Live result", store: store)
+        let second = try store.importFiles(observed: [history, live])
+        #expect(second.arrivals.isEmpty)
+        #expect(second.history == first.history)
+    }
+}

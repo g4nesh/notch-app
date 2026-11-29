@@ -1,0 +1,179 @@
+import AudioToolbox
+import CoreAudio
+import SwiftUI
+
+/// Observe output activity and controls through the hardware abstraction layer. No audio samples are read.
+@MainActor
+final class SystemAudio: ObservableObject {
+    static let shared = SystemAudio()
+    @Published private(set) var isPlaying = false
+    @Published private(set) var outputName = "Audio output"
+    @Published private(set) var volume: Float?
+    @Published private(set) var isMuted: Bool?
+    @Published private(set) var hasOutput = false
+
+    private let system = AudioObjectID(kAudioObjectSystemObject)
+    private var device = AudioObjectID(kAudioObjectUnknown)
+    private var volumeAddress: AudioObjectPropertyAddress?
+    private var muteAddress: AudioObjectPropertyAddress?
+    private var previousVolume: Float = 0.4
+    private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+
+    private var reconcile: Timer?
+
+    init() {
+        configure()
+        // Some drivers miss the first per-process change when a player opens
+        // its output. Reconcile between notifications, including after wake.
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        reconcile = timer
+    }
+
+    deinit {
+        reconcile?.invalidate()
+        for (object, var address, listener) in listeners {
+            AudioObjectRemovePropertyListenerBlock(object, &address, .main, listener)
+        }
+    }
+
+    private func configure() {
+        for (object, var address, listener) in listeners {
+            AudioObjectRemovePropertyListenerBlock(object, &address, .main, listener)
+        }
+        listeners.removeAll()
+        let output = Self.address(kAudioHardwarePropertyDefaultOutputDevice)
+        let next = scalar(system, output, default: UInt32(kAudioObjectUnknown))
+        if device != next { previousVolume = 0.4 }
+        device = next
+        hasOutput = next != kAudioObjectUnknown
+        listen(system, output, reconfigure: true)
+        volumeAddress = nil
+        muteAddress = nil
+        if hasOutput {
+            var nameAddress = Self.address(kAudioObjectPropertyName)
+            var name: Unmanaged<CFString>?
+            var size = UInt32(MemoryLayout.size(ofValue: name))
+            if AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &size, &name) == noErr, let name {
+                outputName = name.takeRetainedValue() as String
+            } else { outputName = "Audio output" }
+            listen(device, nameAddress, reconfigure: true)
+            listen(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere))
+            volumeAddress = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar]
+                .map { Self.address($0, output: true) }.first { isSettable(device, $0) }
+            if let volumeAddress { listen(device, volumeAddress) }
+            let mute = Self.address(kAudioDevicePropertyMute, output: true)
+            if isSettable(device, mute) { muteAddress = mute; listen(device, mute) }
+        } else { outputName = "No audio output" }
+        if #available(macOS 14.2, *) {
+            listen(system, Self.address(kAudioHardwarePropertyProcessObjectList), reconfigure: true)
+            for process in audioProcesses() { listen(process, Self.address(kAudioProcessPropertyIsRunningOutput)) }
+        }
+        refresh()
+    }
+
+    private func refresh() {
+        let level = volumeAddress.map { min(1, max(0, scalar(device, $0, default: Float(0)))) }
+        let muted = muteAddress.map { scalar(device, $0, default: UInt32(0)) != 0 } ?? level.map { $0 == 0 }
+        if volume != level { volume = level }
+        if isMuted != muted { isMuted = muted }
+        let playing: Bool
+        if #available(macOS 14.2, *) {
+            playing = audioProcesses().contains { scalar($0, Self.address(kAudioProcessPropertyIsRunningOutput), default: UInt32(0)) != 0 }
+        } else {
+            playing = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
+        }
+        if isPlaying != playing { isPlaying = playing }
+    }
+
+    static private func address(_ selector: AudioObjectPropertySelector, output: Bool = false) -> AudioObjectPropertyAddress {
+        .init(mSelector: selector, mScope: output ? kAudioDevicePropertyScopeOutput : kAudioObjectPropertyScopeGlobal,
+              mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private func scalar<T: Numeric>(_ id: AudioObjectID, _ property: AudioObjectPropertyAddress, default fallback: T) -> T {
+        var address = property, value = fallback, size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutableBytes(of: &value) { bytes in
+            AudioObjectGetPropertyData(id, &address, 0, nil, &size, bytes.baseAddress!)
+        }
+        return status == noErr ? value : fallback
+    }
+
+    @available(macOS 14.2, *)
+    private func audioProcesses() -> [AudioObjectID] {
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size >= 4 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.stride)
+        let status = ids.withUnsafeMutableBytes { bytes in
+            AudioObjectGetPropertyData(system, &address, 0, nil, &size, bytes.baseAddress!)
+        }
+        return status == noErr ? Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.stride)) : []
+    }
+
+    private func isSettable(_ object: AudioObjectID, _ property: AudioObjectPropertyAddress) -> Bool {
+        var address = property, settable = DarwinBoolean(false)
+        return AudioObjectIsPropertySettable(object, &address, &settable) == noErr && settable.boolValue
+    }
+
+    private func listen(_ object: AudioObjectID, _ property: AudioObjectPropertyAddress, reconfigure: Bool = false) {
+        var address = property
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in
+                if reconfigure { self?.configure() } else { self?.refresh() }
+            }
+        }
+        if AudioObjectAddPropertyListenerBlock(object, &address, .main, listener) == noErr {
+            listeners.append((object, address, listener))
+        }
+    }
+
+    func setVolume(_ level: Float) {
+        guard var address = volumeAddress else { return }
+        var value = min(1, max(0, level))
+        if AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout.size(ofValue: value)), &value) == noErr,
+           value > 0, isMuted == true, var mute = muteAddress {
+            var off: UInt32 = 0
+            AudioObjectSetPropertyData(device, &mute, 0, nil, 4, &off)
+        }
+        refresh()
+    }
+
+    func toggleMute() {
+        guard let isMuted else { return }
+        if var address = muteAddress {
+            var value: UInt32 = isMuted ? 0 : 1
+            AudioObjectSetPropertyData(device, &address, 0, nil, 4, &value)
+            refresh()
+        } else if let volume {
+            if volume > 0 { previousVolume = volume }
+            setVolume(isMuted ? previousVolume : 0)
+        }
+    }
+}
+
+struct SystemSoundControls: View {
+    @ObservedObject var audio: SystemAudio
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { audio.toggleMute() } label: {
+                Image(systemName: audio.isMuted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .frame(width: 24, height: 28)
+            }
+            .buttonStyle(.plain).disabled(audio.isMuted == nil)
+            .help(audio.isMuted == true ? "Unmute output" : "Mute output")
+            .accessibilityLabel(audio.isMuted == true ? "Unmute output" : "Mute output")
+            Text(audio.outputName).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Spacer(minLength: 1)
+            if let volume = audio.volume {
+                Slider(value: Binding(get: { Double(audio.volume ?? volume) }, set: { audio.setVolume(Float($0)) }), in: 0...1)
+                    .frame(minWidth: 60, idealWidth: 80, maxWidth: 100).controlSize(.small)
+                    .tint(Color.notchBlue).accessibilityLabel("Output volume")
+            }
+        }
+        .frame(height: 32)
+    }
+}

@@ -83,7 +83,7 @@ struct CompletionStore {
                                   attributes: [.posixPermissions: 0o700])
     }
 
-    func importFiles() throws -> ImportResult {
+    func importFiles(observed: [CompletionEvent] = [], historical: Set<UUID> = []) throws -> ImportResult {
         try prepare()
         let history = try loadHistory()
         let candidates = try files.contentsOfDirectory(at: inbox,
@@ -106,6 +106,22 @@ struct CompletionStore {
             return date
         }
 
+        func merge(_ event: CompletionEvent) {
+            let id = event.id
+            if isLocalCheckSession(event.sessionID) {
+                checks.append(event)
+            } else if var previous = turns[id] {
+                guard previous.source == event.source,
+                      previous.sessionID?.lowercased() == event.sessionID?.lowercased() else { return }
+                previous.summary = previous.summary ?? event.summary
+                previous.workingDirectory = previous.workingDirectory ?? event.workingDirectory
+                turns[id] = previous
+            } else {
+                turns[id] = event
+            }
+        }
+        for event in observed { merge(event) }
+
         for url in candidates where url.pathExtension == "json" {
             var stem = url.deletingPathExtension()
             if stem.pathExtension == "reply" { stem.deletePathExtension() }
@@ -120,23 +136,13 @@ struct CompletionStore {
             acknowledged.append(url)
             guard let event = try? decoder.decode(CompletionEvent.self, from: data),
                   event.id == id, !event.project.isEmpty, event.project.count <= 256 else { continue }
-            if isLocalCheckSession(event.sessionID) {
-                checks.append(event)
-            } else if var previous = turns[id] {
-                guard previous.source == event.source,
-                      previous.sessionID?.lowercased() == event.sessionID?.lowercased() else { continue }
-                previous.summary = previous.summary ?? event.summary
-                previous.workingDirectory = previous.workingDirectory ?? event.workingDirectory
-                turns[id] = previous
-            } else {
-                turns[id] = event
-            }
+            merge(event)
         }
 
         let combined = turns.values.sorted {
             ($0.finishedAt, $0.id.uuidString) > ($1.finishedAt, $1.id.uuidString)
         }
-        let arrivals = combined.reversed().filter { !existing.contains($0.id) }
+        let arrivals = combined.reversed().filter { !existing.contains($0.id) && !historical.contains($0.id) }
         let recent = Array(combined.prefix(Self.capacity))
         let changed = recent != history
         if changed {
@@ -169,6 +175,8 @@ final class InboxMonitor {
     private var watcher: DispatchSourceFileSystemObject?
     private var retry: DispatchWorkItem?
     private var firstScan = true
+    private var pending: [UUID: CompletionEvent] = [:]
+    private var historicalIDs = Set<UUID>()
     private let log = Logger(subsystem: "com.g4nesh.Turnbell", category: "Inbox")
 
     init(store: CompletionStore, receive: @escaping (ImportResult, Bool) -> Void) {
@@ -178,6 +186,15 @@ final class InboxMonitor {
 
     func start() {
         queue.async { [self] in connect() }
+    }
+
+    func ingest(_ events: [CompletionEvent], historical: Set<UUID>) {
+        guard !events.isEmpty else { return }
+        queue.async { [self] in
+            for event in events { pending[event.id] = event }
+            historicalIDs.formUnion(historical)
+            scan()
+        }
     }
 
     private func connect() {
@@ -209,7 +226,9 @@ final class InboxMonitor {
 
     private func scan() {
         do {
-            let result = try store.importFiles()
+            let result = try store.importFiles(observed: Array(pending.values), historical: historicalIDs)
+            pending.removeAll()
+            historicalIDs.removeAll()
             if firstScan || result.historyChanged || !result.arrivals.isEmpty || !result.checks.isEmpty { receive(result, firstScan) }
             firstScan = false
         } catch {

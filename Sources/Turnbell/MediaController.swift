@@ -1,0 +1,167 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class MediaController: ObservableObject {
+    static let shared = MediaController()
+
+    @Published private(set) var nowPlaying: MediaTrack?
+    @Published private(set) var running: [MediaPlayer] = []
+    @Published private(set) var installed: [MediaPlayer] = []
+    @Published private(set) var permissions: [MediaPlayer: MediaAccess] = [:]
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+    var isPlaying: Bool { nowPlaying?.isPlaying == true }
+
+    private let client: MediaPlayerClient
+    private var tracks: [MediaTrack] = [] // Most recently changed first; playing takes priority over paused.
+    private var versions: [MediaPlayer: UInt] = [:]
+    private var processes: [MediaPlayer: pid_t] = [:]
+    private var reading: [MediaPlayer: UUID] = [:]
+    private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+
+    init(client: MediaPlayerClient = .system, observe: Bool = true) {
+        self.client = client
+        installed = MediaPlayer.allCases.filter { client.installed($0) != nil }
+        if observe {
+            let broadcasts = DistributedNotificationCenter.default()
+            for player in MediaPlayer.allCases {
+                let token = broadcasts.addObserver(forName: player.broadcast, object: nil, queue: .main) { [weak self] note in
+                    MainActor.assumeIsolated { self?.receive(note.userInfo ?? [:], from: player) }
+                }
+                tokens.append((broadcasts, token))
+            }
+            let workspace = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                         NSWorkspace.didWakeNotification] {
+                let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    if name == NSWorkspace.didWakeNotification || MediaPlayer(rawValue: app?.bundleIdentifier ?? "") != nil {
+                        MainActor.assumeIsolated { self?.refresh() }
+                    }
+                }
+                tokens.append((workspace, token))
+            }
+            refresh()
+        }
+    }
+
+    convenience init(preview track: MediaTrack) {
+        let sandbox = MediaPlayerClient(running: { $0 == track.player ? 1 : nil }, installed: { _ in nil },
+            access: { _, _ in .allowed }, read: { _, _ in track }, send: { _, _, _ in })
+        self.init(client: sandbox, observe: false)
+        tracks = [track]
+        nowPlaying = track
+        running = [track.player]
+    }
+
+    deinit { for (center, token) in tokens { center.removeObserver(token) } }
+
+    func refresh() {
+        var available: [MediaPlayer] = []
+        for player in MediaPlayer.allCases {
+            let pid = client.running(player)
+            if processes[player] != pid {
+                processes[player] = pid
+                versions[player, default: 0] &+= 1
+                permissions[player] = nil
+                reading[player] = nil
+                update(nil, for: player)
+            }
+            guard let pid else { continue }
+            available.append(player)
+            guard !busy, reading[player] == nil else { continue }
+            let request = UUID()
+            reading[player] = request
+            let version = versions[player, default: 0]
+            Task {
+                let (access, track, didRead) = await Self.snapshot(client, player, pid, requestAccess: false)
+                guard reading[player] == request else { return }
+                reading[player] = nil
+                guard client.running(player) == pid else { return }
+                if permissions[player] != access { permissions[player] = access }
+                // A newer song broadcast wins over an earlier metadata query.
+                if didRead, versions[player, default: 0] == version { update(track, for: player) }
+            }
+        }
+        if running != available { running = available }
+    }
+
+    // Public player notifications deliver track changes even before the user grants control permission.
+    func receive(_ info: [AnyHashable: Any], from player: MediaPlayer) {
+        guard let pid = client.running(player), let state = (info["Player State"] as? String)?.lowercased() else { return }
+        if processes[player] != pid { refresh() }
+        versions[player, default: 0] &+= 1
+        switch state {
+        case "stopped": update(nil, for: player)
+        case "playing", "paused":
+            let known = tracks.first { $0.player == player }
+            guard let title = (info["Name"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? known?.title else {
+                refresh(); return
+            }
+            let artist = info["Artist"] as? String ?? (title == known?.title ? known?.artist : nil) ?? ""
+            update(MediaTrack(player: player, title: title, artist: artist, isPlaying: state == "playing"), for: player)
+        default: refresh()
+        }
+    }
+
+    private func update(_ track: MediaTrack?, for player: MediaPlayer) {
+        guard tracks.first(where: { $0.player == player }) != track else { return }
+        tracks.removeAll { $0.player == player }
+        if let track { tracks.insert(track, at: 0) }
+        let selected = tracks.first(where: \.isPlaying) ?? tracks.first
+        if selected != nowPlaying { nowPlaying = selected }
+    }
+
+    private static func snapshot(_ client: MediaPlayerClient, _ player: MediaPlayer, _ pid: pid_t,
+                                 requestAccess: Bool) async -> (MediaAccess, MediaTrack?, Bool) {
+        await Task.detached(priority: .utility) {
+            let access = client.access(pid, requestAccess)
+            guard access == .allowed else { return (access, nil, false) }
+            do { return (access, try client.read(player, pid), true) }
+            catch { return (access, nil, false) }
+        }.value
+    }
+
+    func connect(_ player: MediaPlayer) { perform(nil, in: player) }
+    func control(_ command: MediaCommand, in player: MediaPlayer) { perform(command, in: player) }
+
+    private func perform(_ command: MediaCommand?, in player: MediaPlayer) {
+        guard !busy, let pid = client.running(player) else { refresh(); return }
+        busy = true
+        reading[player] = nil
+        error = nil
+        versions[player, default: 0] &+= 1
+        let client = self.client
+        Task {
+            defer { busy = false; refresh() }
+            let (access, result) = await Task.detached(priority: .userInitiated) { () -> (MediaAccess, String?) in
+                let access = client.access(pid, true)
+                guard access == .allowed else { return (access, nil) }
+                do {
+                    if let command { try client.send(player, pid, command) }
+                    return (access, nil)
+                } catch {
+                    return (access, "\(player.name) couldn’t complete the playback command.")
+                }
+            }.value
+            guard client.running(player) == pid else { return }
+            permissions[player] = access
+            error = result
+            if access == .unavailable { error = "\(player.name) is unavailable." }
+        }
+    }
+
+    func open(_ player: MediaPlayer) {
+        guard let url = client.installed(player) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
+            if error != nil { Task { @MainActor in self.error = "Couldn’t open \(player.name)." } }
+        }
+    }
+
+    func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

@@ -56,7 +56,7 @@ final class FileShelf: ObservableObject {
 struct FileShelfView: View {
     @ObservedObject private var shelf = FileShelf.shared
     @State private var targeted = false
-    private let accent = Color(red: 0.64, green: 0.87, blue: 0.80)
+    private let accent = Color.notchBlue
 
     var body: some View {
         VStack(spacing: 6) {
@@ -173,7 +173,7 @@ struct PowerIndicator: View {
                     Text("\(power.percent)%").monospacedDigit()
                 }
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(power.pluggedIn ? Color(red: 0.65, green: 0.86, blue: 0.73) : .secondary)
+                .foregroundColor(power.pluggedIn ? Color.notchBlue : .secondary)
                 .fixedSize()
                 .help(power.charging ? "Battery charging" : (power.pluggedIn ? "Connected to power" : "On battery"))
                 .accessibilityLabel("Battery \(power.percent) percent")

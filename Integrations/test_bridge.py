@@ -110,6 +110,16 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["source"], "claude")
         self.assertEqual(result["sessionID"], session)
 
+    def test_codex_hook_and_reader_share_the_native_turn_identity(self):
+        session, marker, turn = (str(uuid.uuid4()) for _ in range(3))
+        self.env.update(NOTCH_REPLY_ID=marker, NOTCH_REPLY_SESSION_ID=session, NOTCH_REPLY_PROVIDER="codex")
+        self.run_helper("deliver", "codex", input=json.dumps(dict(STOP, session_id=session, turn_id=turn)))
+        self.env.pop("NOTCH_REPLY_ID")
+        self.run_helper("deliver", "codex", input=json.dumps(dict(STOP, session_id=session.upper(), turn_id=turn)))
+        receipts = list(self.inbox.glob("*.json"))
+        self.assertEqual(len(receipts), 1)
+        self.assertNotEqual(receipts[0].stem, marker)
+
     def test_concurrent_setup_and_symlinked_settings(self):
         self.claude.parent.mkdir()
         real_path = self.home / "dotfiles-settings"
