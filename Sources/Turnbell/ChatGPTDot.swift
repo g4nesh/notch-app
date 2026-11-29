@@ -21,19 +21,34 @@ enum ChatGPTDot {
     static func conversationURL(from text: String) -> URL? {
         let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parts = URLComponents(string: link), parts.scheme?.lowercased() == "https",
-              parts.host?.lowercased() == "chatgpt.com", parts.path == "/dots",
+              parts.host?.lowercased() == "chatgpt.com",
               parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil else { return nil }
         let items = parts.queryItems ?? []
         let ids = items.filter { $0.name == "id" }
         let messages = items.filter { $0.name == "message_id" }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_~-")
-        guard ids.count == 1, let id = ids[0].value, !id.isEmpty,
-              id.unicodeScalars.allSatisfy(allowed.contains),
-              messages.count <= 1, ids.count + messages.count == items.count else { return nil }
+        guard messages.count <= 1, ids.count + messages.count == items.count else { return nil }
         if let message = messages.first, message.value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
             return nil
         }
-        return parts.url
+        let id: String
+        if parts.path == "/dots" {
+            guard ids.count == 1, let value = ids[0].value else { return nil }
+            id = value
+        } else {
+            // The browser shows /dots/<id>, while the desktop link handler expects ?id=<id>.
+            guard ids.isEmpty, parts.path.hasPrefix("/dots/") else { return nil }
+            let pathID = parts.path.dropFirst("/dots/".count)
+            id = String(pathID.last == "/" ? pathID.dropLast() : pathID)
+            guard !["home", "start", "new", "import", "thread", "approve", "claim-email"].contains(id.lowercased()) else { return nil }
+        }
+        guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        var desktop = URLComponents()
+        desktop.scheme = "https"
+        desktop.host = "chatgpt.com"
+        desktop.path = "/dots"
+        desktop.queryItems = [URLQueryItem(name: "id", value: id)] + messages
+        return desktop.url
     }
 
     enum OpenError: LocalizedError {
