@@ -83,30 +83,12 @@ private final class ConnectionsModel: ObservableObject {
         }
     }
 
-    private func codexBinary() -> URL? {
-        let workspace = NSWorkspace.shared
-        var choices: [URL] = []
-        for id in ["com.openai.codex", "com.openai.chat"] {
-            if let app = workspace.urlForApplication(withBundleIdentifier: id) {
-                choices.append(app.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
-                choices.append(app.appendingPathComponent("Contents/Resources/codex"))
-            }
-        }
-        for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
-            if directory.hasPrefix("/") {
-                choices.append(URL(fileURLWithPath: String(directory)).appendingPathComponent("codex"))
-            }
-        }
-        choices.append(contentsOf: ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"].map(URL.init(fileURLWithPath:)))
-        return choices.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
     func refresh() { for source in AgentSource.allCases { run(nil, for: source) } }
 
     func run(_ action: String?, for source: AgentSource) {
         guard busy.insert(source).inserted else { return }
         errors[source] = nil
-        let binary = source == .codex ? codexBinary() : nil
+        let binary = source == .codex ? AgentReply.executable(for: .codex) : nil
         Task {
             defer { busy.remove(source) }
             do {
@@ -190,7 +172,14 @@ private final class ConnectionsModel: ObservableObject {
 
     func acknowledge(_ events: [CompletionEvent]) {
         guard let token else { return }
-        for event in events where event.sessionID == token { received.insert(event.source) }
+        for event in events where event.sessionID == token {
+            guard event.summary == "Result received.", event.workingDirectory == "/Local check" else {
+                finishCheck("The hook returned an incomplete result. Repair the connection and run the check again.",
+                            passed: false)
+                return
+            }
+            received.insert(event.source)
+        }
         checkFinished()
     }
 
@@ -242,6 +231,7 @@ private final class ConnectionsModel: ObservableObject {
         if let error = errors[source] { return error }
         guard let inspection = inspections[source], inspection.hasHooks else { return nil }
         if !inspection.helper { return "Repair the connection to restore the hook helper." }
+        if inspection.helperCurrent == false { return "Repair the connection to update the local helper." }
         if !inspection.missing.isEmpty { return "Missing " + inspection.missing.joined(separator: ", ") + "." }
         guard source == .codex else { return nil }
         guard let trust else { return busy.contains(source) ? nil : "Check trust in Codex Settings → Hooks." }

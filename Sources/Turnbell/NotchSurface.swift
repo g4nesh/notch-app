@@ -15,26 +15,27 @@ struct NotchSurface: View {
     let open: () -> Void
     let settings: () -> Void
     let openShelf: () -> Void
+    let showResult: (CompletionEvent) -> Void
+    let backToActivity: () -> Void
+    let conversations: NotchConversationModel
 
     private let secondary = Color(white: 0.66)
     private let mint = Color(red: 0.62, green: 0.91, blue: 0.76)
     private var active: Bool { !activities.isEmpty }
 
     var body: some View {
-        let shape = NotchOutline(attached: layout.attached, expanded: content.expanded)
         VStack(spacing: 0) {
             switch content {
             case .idle: handle
             case .completion(let event): completion(event)
             case .activity: expanded
+            case .conversation(let event):
+                NotchConversationView(event: event, layout: layout, model: conversations,
+                    back: backToActivity, dismiss: dismiss)
+                    .id(event.id)
             }
         }
         .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
-        .background {
-            LinearGradient(colors: [.black, .black, Color(red: 0.045, green: 0.052, blue: 0.056)],
-                           startPoint: .top, endPoint: .bottom)
-        }
-        .clipShape(shape)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
         .onDrop(of: [.fileURL], delegate: NotchDrop(openShelf: openShelf))
@@ -64,7 +65,7 @@ struct NotchSurface: View {
 
     private func completion(_ event: CompletionEvent) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            Button(action: open) {
+            Button { showResult(event) } label: {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         HStack(spacing: 6) {
@@ -78,20 +79,28 @@ struct NotchSurface: View {
                         }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     .frame(height: layout.headerHeight)
-                    HStack(spacing: 7) {
-                        Text(event.project)
-                            .font(.system(size: 17, weight: .semibold, design: .rounded))
-                            .lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.right").foregroundStyle(secondary)
-                            .font(.system(size: 8, weight: .semibold))
-                        Spacer(minLength: 28)
-                    }.frame(height: 35)
-                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(event.project)
+                                .font(.system(size: 15, weight: .semibold))
+                                .lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8, weight: .semibold)).foregroundStyle(secondary)
+                            Spacer(minLength: 0)
+                        }
+                        if let excerpt = preview(event.summary) {
+                            Text(verbatim: excerpt)
+                                .font(.system(size: 11)).foregroundStyle(secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.trailing, 29)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(event.source.displayName) finished in \(event.project). Open activity.")
+            .accessibilityLabel("\(event.source.displayName) finished in \(event.project). Read result and reply.")
             control("xmark", label: "Close", action: dismiss).padding(.bottom, 8)
         }
         .padding(.horizontal, layout.attached ? 22 : 16)
@@ -234,21 +243,44 @@ struct NotchSurface: View {
     }
 
     private func historyRow(_ event: CompletionEvent) -> some View {
-        HStack(spacing: 9) {
-            NotchAgentMark(source: event.source, size: 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.project).font(.system(size: 12, weight: .medium))
-                    .lineLimit(1).truncationMode(.middle)
-                Text(event.source.displayName).font(.system(size: 10)).foregroundStyle(secondary)
+        Button { showResult(event) } label: {
+            HStack(spacing: 9) {
+                NotchAgentMark(source: event.source, size: 14)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.project).font(.system(size: 12, weight: .medium))
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: preview(event.summary) ?? event.source.displayName)
+                        .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(event.finishedAt, format: Calendar.current.isDateInToday(event.finishedAt)
+                        ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day())
+                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(secondary).fixedSize()
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Color(white: 0.45))
             }
-            Spacer(minLength: 6)
-            Text(event.finishedAt, format: Calendar.current.isDateInToday(event.finishedAt)
-                    ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day())
-                .font(.system(size: 10).monospacedDigit()).foregroundStyle(secondary).fixedSize()
-            if let action = NotchSessionAction(event: event) { NotchSessionButton(action: action) }
+            .padding(.horizontal, 7).frame(height: 40).contentShape(Rectangle())
         }
-        .padding(.horizontal, 7).frame(height: 40)
-        .accessibilityElement(children: .contain)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Read \(event.source.displayName) result for \(event.project)")
+        .help("Read result and reply")
+        .contextMenu {
+            if let action = NotchSessionAction(event: event) {
+                if let link = action.link, NSWorkspace.shared.urlForApplication(toOpen: link) != nil {
+                    Button("Open in Codex") { NSWorkspace.shared.open(link) }
+                }
+                Button("Copy resume command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(action.command, forType: .string)
+                }
+            }
+        }
+    }
+
+    private func preview(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let text = value.prefix(280).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return text.isEmpty ? nil : text
     }
 }
 

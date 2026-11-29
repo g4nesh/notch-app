@@ -1,4 +1,5 @@
 import Foundation
+import NotchCore
 import os
 
 func isLocalCheckSession(_ session: String?) -> Bool {
@@ -23,8 +24,9 @@ struct CompletionEvent: Identifiable, Codable, Equatable {
     let source: AgentSource
     let project: String
     let finishedAt: Date
-    let summary: String?
+    var summary: String?
     let sessionID: String?
+    var workingDirectory: String? = nil
 
     static func preview(_ source: AgentSource) -> Self {
         .init(id: UUID(), source: source, project: "Local check", finishedAt: Date(),
@@ -32,10 +34,30 @@ struct CompletionEvent: Identifiable, Codable, Equatable {
     }
 }
 
+enum ReplyReceipt {
+    static func storeIfNeeded(id: UUID, for event: CompletionEvent, result: String,
+                              store: CompletionStore = .applicationStore) throws {
+        let receipt = CompletionEvent(id: id, source: event.source, project: event.project,
+            finishedAt: Date(), summary: ResultText.excerpt(result), sessionID: event.sessionID,
+            workingDirectory: event.workingDirectory)
+        try store.prepare()
+        // The Stop hook may finish with no text or arrive during this write.
+        // Independent files let the importer combine both halves by turn ID.
+        let file = store.inbox.appendingPathComponent(id.uuidString.lowercased() + ".reply.json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(date))
+        }
+        try encoder.encode(receipt).write(to: file, options: .atomic)
+    }
+}
+
 struct ImportResult {
     let history: [CompletionEvent]
     let arrivals: [CompletionEvent]
     let checks: [CompletionEvent]
+    let historyChanged: Bool
 }
 
 /// The hook's atomic rename is the handoff. Commit history before acknowledging files
@@ -68,9 +90,10 @@ struct CompletionStore {
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
             options: [.skipsHiddenFiles])
         var acknowledged: [URL] = []
-        var arrivals: [CompletionEvent] = []
         var checks: [CompletionEvent] = []
-        var known = Set(history.map(\.id))
+        let existing = Set(history.map(\.id))
+        var turns = [UUID: CompletionEvent]()
+        for event in history { turns[event.id] = event }
         let decoder = JSONDecoder()
         let whole = Date.ISO8601FormatStyle()
         let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -84,7 +107,9 @@ struct CompletionStore {
         }
 
         for url in candidates where url.pathExtension == "json" {
-            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
+            var stem = url.deletingPathExtension()
+            if stem.pathExtension == "reply" { stem.deletePathExtension() }
+            guard let id = UUID(uuidString: stem.lastPathComponent) else { continue }
             guard let metadata = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                   metadata.isRegularFile == true, metadata.isSymbolicLink != true else { continue }
             if metadata.fileSize ?? 0 > 32_768 {
@@ -94,27 +119,33 @@ struct CompletionStore {
             let data = try Data(contentsOf: url)
             acknowledged.append(url)
             guard let event = try? decoder.decode(CompletionEvent.self, from: data),
-                  event.id == id, !event.project.isEmpty, event.project.count <= 256,
-                  known.insert(id).inserted else { continue }
+                  event.id == id, !event.project.isEmpty, event.project.count <= 256 else { continue }
             if isLocalCheckSession(event.sessionID) {
                 checks.append(event)
+            } else if var previous = turns[id] {
+                guard previous.source == event.source,
+                      previous.sessionID?.lowercased() == event.sessionID?.lowercased() else { continue }
+                previous.summary = previous.summary ?? event.summary
+                previous.workingDirectory = previous.workingDirectory ?? event.workingDirectory
+                turns[id] = previous
             } else {
-                arrivals.append(event)
+                turns[id] = event
             }
         }
 
-        arrivals.sort { ($0.finishedAt, $0.id.uuidString) < ($1.finishedAt, $1.id.uuidString) }
-        let combined = (history + arrivals).sorted {
+        let combined = turns.values.sorted {
             ($0.finishedAt, $0.id.uuidString) > ($1.finishedAt, $1.id.uuidString)
         }
+        let arrivals = combined.reversed().filter { !existing.contains($0.id) }
         let recent = Array(combined.prefix(Self.capacity))
-        if !arrivals.isEmpty {
+        let changed = recent != history
+        if changed {
             try JSONEncoder().encode(recent).write(to: historyFile, options: .atomic)
         }
         // A cleanup failure must not suppress a reminder already committed to history.
         // A later scan recognizes the saved UUID and retries the removal.
         for url in acknowledged { try? files.removeItem(at: url) }
-        return ImportResult(history: recent, arrivals: arrivals, checks: checks)
+        return ImportResult(history: recent, arrivals: arrivals, checks: checks, historyChanged: changed)
     }
 
     private func loadHistory() throws -> [CompletionEvent] {
@@ -179,7 +210,7 @@ final class InboxMonitor {
     private func scan() {
         do {
             let result = try store.importFiles()
-            if firstScan || !result.arrivals.isEmpty || !result.checks.isEmpty { receive(result, firstScan) }
+            if firstScan || result.historyChanged || !result.arrivals.isEmpty || !result.checks.isEmpty { receive(result, firstScan) }
             firstScan = false
         } catch {
             log.error("Unable to import completions; retrying.")

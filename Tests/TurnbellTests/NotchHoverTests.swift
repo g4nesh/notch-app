@@ -24,6 +24,21 @@ import Testing
     #expect(hover.action(inside: true, expanded: false, pinned: false, at: 7.2) == .show)
 }
 
+@Test func resizingReversesWithoutAJumpAndSettles() {
+    let small = CGSize(width: 218, height: 36)
+    let large = CGSize(width: 420, height: 210)
+    let open = NotchResize(from: small, velocity: .zero, target: large, began: 1, opening: true)
+    let midway = open.sample(at: 1.08)
+    #expect(midway.size.width > small.width && midway.size.width < large.width)
+    let close = NotchResize(from: midway.size, velocity: midway.velocity, target: small,
+                            began: 1.08, opening: false)
+    let handoff = close.sample(at: 1.08)
+    #expect(abs(handoff.size.height - midway.size.height) < 0.0001)
+    #expect(abs(handoff.velocity.height - midway.velocity.height) < 0.0001)
+    #expect(close.sample(at: 2).size == small)
+    #expect(close.sample(at: 2).finished)
+}
+
 /// Opt-in because this checks the real pointer against a physical camera housing.
 /// Run NOTCH_TEST_POINTER=1 swift test --filter realCameraHover.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTCH_TEST_POINTER"] == "1"))
@@ -50,13 +65,38 @@ import Testing
         controller?.showHistory([], pinned: pinned)
     }, onSettings: {})
     defer { controller?.setEnabled(false); controller = nil }
+    // Sample the native window itself so an opacity-only or instant resize fails.
+    func sampleFrames(for duration: TimeInterval, window: NSWindow) -> [CGRect] {
+        var frames: [CGRect] = []
+        let deadline = Date().addingTimeInterval(duration)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.009))
+            frames.append(window.frame)
+        }
+        return frames
+    }
     controller?.setEnabled(true)
+    let window = try #require(app.windows.first { $0.title == "Agent activity" && $0.isVisible })
+    let originalFrame = window.frame
     #expect(CGWarpMouseCursorPosition(CGPoint(x: camera.midX, y: primary.frame.maxY - camera.midY)) == .success)
+    let opening = sampleFrames(for: 1.05, window: window)
     for _ in 0..<20 where !shown { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08)) }
     try #require(shown)
     #expect(controller?.lastHoverOpenedAt != nil)
     #expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID)
     #expect(CGWarpMouseCursorPosition(outside) == .success)
-    for _ in 0..<20 where !closed { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08)) }
+    let closing = sampleFrames(for: 1.30, window: window)
     #expect(closed)
+    let expanded = try #require(opening.last)
+    #expect(expanded.height > originalFrame.height + 45)
+    #expect(closing.last == originalFrame)
+    #expect((opening + closing).allSatisfy { abs($0.maxY - originalFrame.maxY) < 1.1 })
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let between = (originalFrame.height + 1)..<(expanded.height - 1)
+        let intermediates = [opening, closing].map { frames in
+            Set(frames.map { Int($0.height.rounded()) }.filter { between.contains(CGFloat($0)) }).count
+        }
+        print("Intermediate native notch heights (open/close):", intermediates)
+        #expect(intermediates.allSatisfy { $0 >= 5 })
+    }
 }

@@ -18,7 +18,7 @@ STOP = {
     "hook_event_name": "Stop",
     "cwd": "/Users/example/Work/Example Project/",
     "session_id": "session-123",
-    "last_assistant_message": "private response",
+    "last_assistant_message": "**Fixed the layout.**\n\nThe panel now stays attached.",
     "transcript_path": "/private/transcript.jsonl",
 }
 
@@ -64,7 +64,10 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(len(events), 1)
                 path = events[0]
                 event = json.loads(path.read_text())
-                self.assertEqual(set(event), {"id", "source", "project", "finishedAt", "sessionID"})
+                self.assertEqual(set(event), {"id", "source", "project", "finishedAt", "sessionID",
+                                              "workingDirectory", "summary"})
+                self.assertEqual(event["summary"], "Fixed the layout.\nThe panel now stays attached.")
+                self.assertEqual(event["workingDirectory"], STOP["cwd"])
                 self.assertEqual(event["sessionID"], "session-123")
                 self.assertEqual(event["project"], "Example Project")
                 self.assertEqual(str(uuid.UUID(event["id"])), path.stem)
@@ -95,6 +98,17 @@ class BridgeTests(unittest.TestCase):
             list(pool.map(deliver, ["repeat", "repeat"] + [str(i) for i in range(16)]))
         self.assertEqual(len(list(self.inbox.glob("*.json"))), 17)
         self.assertEqual(len(list(self.inbox.iterdir())), 17)
+
+    def test_reply_receipt_is_bound_to_its_provider_and_session(self):
+        session, marker = str(uuid.uuid4()), str(uuid.uuid4())
+        self.env.update(NOTCH_REPLY_ID=marker, NOTCH_REPLY_SESSION_ID=session, NOTCH_REPLY_PROVIDER="claude")
+        self.run_helper("deliver", "claude", input=json.dumps(dict(STOP, session_id=session)))
+        self.run_helper("deliver", "codex", input=json.dumps(dict(STOP, session_id=session)))
+        self.run_helper("deliver", "claude", input=json.dumps(dict(STOP, session_id=str(uuid.uuid4()))))
+        self.assertEqual(len(list(self.inbox.glob("*.json"))), 3)
+        result = json.loads((self.inbox / (marker + ".json")).read_text())
+        self.assertEqual(result["source"], "claude")
+        self.assertEqual(result["sessionID"], session)
 
     def test_concurrent_setup_and_symlinked_settings(self):
         self.claude.parent.mkdir()
@@ -170,6 +184,21 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(active(), {})
         send("claude", "UserPromptSubmit", agent_id="subagent-id")
         self.assertEqual(active(), {})
+
+    def test_app_update_refreshes_only_previously_installed_helper(self):
+        installed = self.home / "Library/Application Support/Turnbell/bin/turnbell-hook"
+        def refresh():
+            subprocess.run([BINARY, "update-helper"], env=self.env, check=True, capture_output=True)
+        refresh()
+        self.assertFalse(installed.exists())
+        self.run_helper("install", "claude")
+        config = self.claude.read_bytes()
+        installed.write_bytes(b"previous version")
+        self.assertFalse(json.loads(self.run_helper("inspect", "claude").stdout)["helperCurrent"])
+        refresh()
+        self.assertEqual(installed.read_bytes(), BINARY.read_bytes())
+        self.assertEqual(self.claude.read_bytes(), config)
+        self.assertFalse(self.codex.exists())
 
     def test_default_locations_and_independent_removal(self):
         for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "TURNBELL_INBOX"):

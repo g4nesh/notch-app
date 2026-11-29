@@ -49,9 +49,16 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         activityMonitor?.start()
         // Login launches stay quiet. A deliberate launch opens the panel immediately.
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)
-        if CommandLine.arguments.contains("--check") {
-            runCheck()
-        } else if launchReason?.enumCodeValue != keyAELaunchedAsLogInItem,
+        let checkOnLaunch = CommandLine.arguments.contains("--check")
+        Task {
+            await Task.detached(priority: .utility) {
+                if FileManager.default.fileExists(atPath: HookDiagnostics.installedHelper.path) {
+                    _ = try? HookDiagnostics.runHelper(HookDiagnostics.bundledHelper, "update-helper")
+                }
+            }.value
+            if checkOnLaunch { runCheck() }
+        }
+        if !checkOnLaunch, launchReason?.enumCodeValue != keyAELaunchedAsLogInItem,
                   !CommandLine.arguments.contains("--background") {
             openNotch()
         }
@@ -86,9 +93,17 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         dismissal?.cancel()
         visible = .completion
         panel.showCompletion(event)
-        let timer = DispatchWorkItem { [weak self] in self?.dismiss() }
+        scheduleDismissal(after: 6)
+    }
+
+    private func scheduleDismissal(after seconds: TimeInterval) {
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, self.visible == .completion else { return }
+            if self.panel.isReadingCompletion { self.scheduleDismissal(after: 1) }
+            else { self.dismiss() }
+        }
         dismissal = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: timer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
     }
 
     private func dismiss() {

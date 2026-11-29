@@ -1,4 +1,4 @@
-import CryptoKit
+import NotchCore
 import Darwin
 import Foundation
 
@@ -185,7 +185,8 @@ func configure(_ action: String, _ provider: Provider) throws {
         if !installed.isEmpty { try configuration.save() }
         print("not installed")
     case "inspect":
-        let data = try JSONSerialization.data(withJSONObject: ["events": events, "helper": helper])
+        let current = Bundle.main.executableURL.map { files.contentsEqual(atPath: $0.path, andPath: installedHelper.path) } ?? false
+        let data = try JSONSerialization.data(withJSONObject: ["events": events, "helper": helper, "helperCurrent": current])
         print(String(decoding: data, as: UTF8.self))
     default:
         print(helper && events.values.allSatisfy { $0 } ? "installed" : "not installed")
@@ -199,6 +200,7 @@ struct HookInput: Decodable {
     let turn_id: String?
     let agent_id: String?
     let tool_name: String?
+    let last_assistant_message: String?
 
     var session: String? {
         guard let id = session_id, !id.isEmpty, id.utf8.count <= 256 else { return nil }
@@ -223,14 +225,6 @@ struct HookInput: Decodable {
         default: return "Tool requested"
         }
     }
-}
-
-func stableID(_ fields: [String]) -> UUID {
-    let key = fields.joined(separator: "\u{0}")
-    var bytes = Array(SHA256.hash(data: Data(key.utf8)).prefix(16))
-    bytes[6] = (bytes[6] & 0x0f) | 0x80
-    bytes[8] = (bytes[8] & 0x3f) | 0x80
-    return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
 }
 
 let activityDirectory = inbox.deletingLastPathComponent().appendingPathComponent("Activity", isDirectory: true)
@@ -285,7 +279,12 @@ func updateActivity(_ input: HookInput, _ provider: Provider) throws {
 
 func saveCompletion(_ input: HookInput, _ provider: Provider) throws {
     let id: UUID
-    if let session = input.session, let turn = input.turn_id, !turn.isEmpty {
+    let env = ProcessInfo.processInfo.environment
+    if env["NOTCH_REPLY_PROVIDER"] == provider.rawValue,
+       let session = input.session, env["NOTCH_REPLY_SESSION_ID"] == session.lowercased(),
+       let raw = env["NOTCH_REPLY_ID"], let replyID = UUID(uuidString: raw) {
+        id = replyID
+    } else if let session = input.session, let turn = input.turn_id, !turn.isEmpty {
         id = stableID([provider.rawValue, session, turn])
     } else { id = UUID() }
     let clock = ISO8601DateFormatter()
@@ -293,6 +292,10 @@ func saveCompletion(_ input: HookInput, _ provider: Provider) throws {
     var event = ["id": id.uuidString.lowercased(), "source": provider.rawValue, "project": input.project,
                  "finishedAt": clock.string(from: Date())]
     event["sessionID"] = input.session
+    if let cwd = input.cwd, cwd.hasPrefix("/"), !cwd.contains("\u{0}"), cwd.utf8.count <= 4_096 {
+        event["workingDirectory"] = cwd
+    }
+    event["summary"] = ResultText.excerpt(input.last_assistant_message)
     let target = inbox.appendingPathComponent("\(id.uuidString.lowercased()).json")
     if !files.fileExists(atPath: target.path) {
         try writeAtomically(JSONEncoder().encode(event), to: target, mode: 0o600)
@@ -310,6 +313,11 @@ func deliver(_ provider: Provider) throws {
 
 do {
     let arguments = Array(CommandLine.arguments.dropFirst())
+    // Upgrade the executable for existing connections. New installations remain opt-in.
+    if arguments == ["update-helper"] {
+        if files.fileExists(atPath: installedHelper.path) { try withSetupLock { try ensureHelperInstalled() } }
+        exit(0)
+    }
     guard arguments.count == 2, let provider = Provider(rawValue: arguments[1]) else {
         throw BridgeError("Usage: turnbell-hook <install|remove|status|inspect|deliver> <codex|claude>")
     }

@@ -9,8 +9,9 @@ let package = Package(
         .executable(name: "turnbell-hook", targets: ["TurnbellHook"])
     ],
     targets: [
-        .executableTarget(name: "Turnbell"),
-        .executableTarget(name: "TurnbellHook", path: "Integrations/Bridge"),
+        .target(name: "NotchCore"),
+        .executableTarget(name: "Turnbell", dependencies: ["NotchCore"]),
+        .executableTarget(name: "TurnbellHook", dependencies: ["NotchCore"], path: "Integrations/Bridge"),
         .testTarget(name: "TurnbellTests", dependencies: ["Turnbell"])
     ]
 )

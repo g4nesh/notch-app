@@ -3,9 +3,10 @@ import Darwin
 
 struct HookInspection: Decodable {
     let helper: Bool
+    let helperCurrent: Bool?
     let events: [String: Bool]
 
-    var isComplete: Bool { helper && !events.isEmpty && events.values.allSatisfy { $0 } }
+    var isComplete: Bool { helper && helperCurrent != false && !events.isEmpty && events.values.allSatisfy { $0 } }
     var hasHooks: Bool { events.values.contains(true) }
     var missing: [String] { events.filter { !$0.value }.map(\.key).sorted() }
 }
@@ -45,10 +46,10 @@ enum HookDiagnostics {
         return deadline
     }
 
-    static func runHelper(_ executable: URL, _ action: String, _ source: AgentSource, input: Data? = nil) throws -> Data {
+    static func runHelper(_ executable: URL, _ action: String, _ source: AgentSource? = nil, input: Data? = nil) throws -> Data {
         let process = Process()
         process.executableURL = executable
-        process.arguments = [action, source.rawValue]
+        process.arguments = [action] + (source.map { [$0.rawValue] } ?? [])
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
@@ -79,6 +80,7 @@ enum HookDiagnostics {
     static func deliverCheck(_ source: AgentSource, token: String, event: String, helper: URL) throws {
         var payload = ["session_id": token, "turn_id": token, "cwd": "/Local check", "hook_event_name": event]
         if event == "PreToolUse" { payload["tool_name"] = "Read" }
+        if event == "Stop" { payload["last_assistant_message"] = "Result received." }
         let input = try JSONEncoder().encode(payload)
         _ = try runHelper(helper, "deliver", source, input: input)
     }

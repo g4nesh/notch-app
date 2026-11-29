@@ -5,14 +5,25 @@ import SwiftUI
 // NotchShape from Kai Azim's DynamicNotchKit. The floating form is for external displays.
 struct NotchOutline: Shape {
     let attached: Bool
-    let expanded: Bool
+    var ear: CGFloat
+    var bottom: CGFloat
+
+    init(attached: Bool, expanded: Bool) {
+        self.attached = attached
+        self.ear = expanded ? 15 : 6
+        self.bottom = expanded ? 20 : 14
+    }
+
+    // DynamicNotchKit/Views/NotchShape.swift, MIT. Both radii morph with the mask.
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(ear, bottom) }
+        set { ear = newValue.first; bottom = newValue.second }
+    }
 
     func path(in r: CGRect) -> Path {
-        let bottom: CGFloat = expanded ? 25 : 18
         guard attached else {
             return RoundedRectangle(cornerRadius: bottom, style: .continuous).path(in: r)
         }
-        let ear: CGFloat = expanded ? 10 : 7
         let left = r.minX + ear, right = r.maxX - ear
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
