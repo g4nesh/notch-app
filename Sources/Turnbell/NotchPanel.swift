@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import QuartzCore
 import SwiftUI
 
@@ -40,7 +41,7 @@ struct NotchLayout {
     let headerHeight: CGFloat
     let attached: Bool
 
-    init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int) {
+    init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int, hasPlayback: Bool = false) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
@@ -48,8 +49,9 @@ struct NotchLayout {
         let width, height: CGFloat
         switch content {
         case .idle:
-            width = camera.map { $0.width + 52 } ?? 64
-            height = camera.map { $0.height + 4 } ?? 13
+            height = camera?.height ?? (hasPlayback ? 28 : 13)
+            let metrics = CompactPlaybackMetrics(height: height)
+            width = hasPlayback ? metrics.width(camera: cameraWidth) : (camera?.width ?? 58)
         case .completion(let event):
             width = max(310, cameraWidth + 211)
             height = headerHeight + (event.summary?.isEmpty == false ? 62 : 43)
@@ -252,6 +254,9 @@ final class NotchPanelController: NSObject {
     private let conversations: NotchConversationModel
     private let media: MediaController
     private let audio: SystemAudio
+    private var audioChanges: AnyCancellable?
+    private var compactPlayback: CompactPlayback?
+    private var pauseExpiry: DispatchWorkItem?
     private var content = NotchContent.idle {
         didSet {
             if case .conversation = oldValue {
@@ -305,7 +310,43 @@ final class NotchPanelController: NSObject {
         panel.dismiss = onDismiss
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // Published changes are delivered before assignment. Read the settled pair of
+        // player and system-output states on the next pass of the main queue.
+        audioChanges = self.media.objectWillChange.merge(with: self.audio.objectWillChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.updatePlayback() }
+        updatePlayback()
         screensChanged()
+    }
+
+    private func updatePlayback() {
+        let player = media.compactPlayer(outputPlayers: audio.outputPlayers)
+        if player != nil || audio.hasOtherOutput {
+            pauseExpiry?.cancel()
+            pauseExpiry = nil
+            setPlayback(.init(player: player, playing: true))
+        } else if let track = media.nowPlaying, !track.isPlaying, compactPlayback?.player == track.player {
+            // Boring Notch's default pause grace is three seconds. Keep the player
+            // clickable during that interval, with restful bars rather than a loop.
+            guard pauseExpiry == nil else { return }
+            setPlayback(.init(player: track.player, playing: false))
+            let expiry = DispatchWorkItem { [weak self] in
+                self?.pauseExpiry = nil
+                self?.setPlayback(nil)
+            }
+            pauseExpiry = expiry
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: expiry)
+        } else {
+            pauseExpiry?.cancel()
+            pauseExpiry = nil
+            setPlayback(nil)
+        }
+    }
+
+    private func setPlayback(_ playback: CompactPlayback?) {
+        guard compactPlayback != playback else { return }
+        compactPlayback = playback
+        if case .idle = content, isHoverEnabled { refresh() }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -407,7 +448,8 @@ final class NotchPanelController: NSObject {
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
-            let overSound = (media.isPlaying || audio.isPlaying) && point.x >= panel.frame.maxX - 26
+            let wing = CompactPlaybackMetrics(height: targetFrame.height)
+            let overSound = compactPlayback != nil && wing.isWing(point.x, in: targetFrame)
             onShowActivity(false)
             if overSound { select(.sound) }
         case .close: onDismiss()
@@ -455,7 +497,7 @@ final class NotchPanelController: NSObject {
             return
         }
         let layout = NotchLayout(screen: chosen, content: content, page: page,
-                                 active: activities.count, recent: history.count)
+                                 active: activities.count, recent: history.count, hasPlayback: compactPlayback != nil)
         let surface = NotchSurface(content: content, layout: layout, page: page, pinned: pinned,
             activities: activities, history: history, select: { [weak self] in self?.select($0) },
             togglePin: { [weak self] in self?.togglePin() }, dismiss: onDismiss,
@@ -466,7 +508,7 @@ final class NotchPanelController: NSObject {
                 if self.page != .shelf { self.select(.shelf) }
             }, showResult: { [weak self] in self?.showResult($0) },
             backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations,
-            media: media, audio: audio, openSound: { [weak self] in self?.openSound() })
+            media: media, audio: audio, openSound: { [weak self] in self?.openSound() }, compactPlayback: compactPlayback)
         panel.pinned = content.expanded && pinned
         let anchored = abs(targetFrame.midX - layout.frame.midX) < 1 &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
@@ -499,7 +541,7 @@ final class NotchPanelController: NSObject {
             let size = current?.size ?? panel.frame.size
             targetFrame = layout.frame
             resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: layout.frame.size,
-                                 began: now, opening: layout.frame.height > size.height)
+                                 began: now, opening: layout.frame.height > size.height || (layout.frame.height == size.height && layout.frame.width > size.width))
             scheduleFrames(on: chosen)
         }
         container?.updateMask()
@@ -542,6 +584,7 @@ final class NotchPanelController: NSObject {
     }
 
     deinit {
+        pauseExpiry?.cancel()
         hoverTimer?.invalidate()
         stopFrames?()
     }

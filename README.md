@@ -1,18 +1,18 @@
 # Personal MacBook notch
 
-Hover over the camera cutout to see your local Codex and Claude Code sessions. Click a finish reminder or a recent turn to read the result. Type a follow-up and press **⌘Return** to continue that same conversation inside the notch.
+While music plays, the closed notch shows the player’s icon on the left and four animated bars on the right. Hover over the camera cutout to see your local Codex and Claude Code sessions. Click a finish reminder or a recent turn to read the result. Type a follow-up and press **⌘Return** to continue that same conversation inside the notch.
 
-<img src="docs/hover.gif" alt="The camera cutout expanding into activity on hover and folding closed as the pointer leaves" width="560">
+<img src="docs/compact-playback.gif" alt="Spotify’s icon beside the camera and four animated playback bars on the opposite side" width="560">
 
 ## Open it
 
 Download the universal app from the [latest release](https://github.com/g4nesh/notch-app/releases/latest), unzip it, move **Notch.app** into Applications, and open it. It supports macOS 13 or later on Apple silicon and Intel. The downloadable build has an ad hoc signature. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
-- **Hover** over the black camera housing, its side dots, or its lower lip. Move away to collapse. On a display without a camera cutout, use the top-center handle.
+- **Hover** over the camera housing to see Activity. Hover over either playback wing to see Sound. Move away to collapse. On a display without a camera cutout, use the top-center handle.
 - **Click** the notch, the little screen icon in the menu bar, or the Dock icon to open the panel. The pin keeps it open while you work. Right-click the menu-bar icon for enable, pause reminders, and open-at-login controls.
 - **Activity** shows each running project's elapsed time and latest tool step, plus the 40 most recent completions. Hover opens the panel without taking keyboard focus. Clicking a finished turn pins its result and opens the editor. Return adds a line, and **⌘Return** or the send arrow submits.
 - **Replies** use the installed Codex or Claude Code client, with the original conversation and project. When an open Codex window owns a conversation, the notch can queue the message with that window and wait for its answer. If you later switch back to a Claude terminal that stayed open, resume the session there to load your notch turns before typing again. [Claude Code session behavior](https://code.claude.com/docs/en/sessions#branch-a-session)
-- **Sound** shows the current song and artist from Spotify or Apple Music, with previous, play/pause, and next controls. macOS may ask to let the notch control the player the first time you connect. When an app plays sound, use the waveform beside the camera to jump straight to this tab. The output row controls the current device’s volume and mute when the hardware supports them.
+- **Sound** shows the current song and artist from Spotify or Apple Music, with previous, play/pause, and next controls. macOS may ask to let the notch control the player the first time you connect. Click the player icon or the bars to pin Sound. Pausing settles the bars for three seconds before the wings retract. Other audio uses a speaker icon. With Reduce Motion enabled the playback bars stay still. The output row controls the current device’s volume and mute when the hardware supports them.
 - **Shelf** holds files for later. Drag files from Finder to the notch, or use **Choose files**. Drag an item out, reveal it in Finder, or remove its reference with the × button. The shelf persists across launches.
 - The battery indicator shows the Mac’s own charge level. The panel respects Reduce Motion and keeps keyboard focus in your current app when opened by hovering.
 
@@ -32,6 +32,8 @@ Settings show the Codex reader, Claude Code hook installation, the latest actual
 Codex activity comes directly from the local Desktop and CLI session files. On launch, recent results appear quietly in Activity. New turns update as their files change. Claude Code sends local lifecycle hooks when a prompt starts, a tool runs, or an agent finishes. Each finished turn has one row, including when an existing Codex hook also fires. These connections cover sessions with local records on this Mac. [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 
 <img src="docs/preview-sound.png" alt="Spotify playback and speaker volume in the Sound tab" width="560">
+
+<img src="docs/hover.gif" alt="Hovering over the camera opens Activity" width="560">
 
 <img src="docs/preview-reply.png" alt="A finished turn with its result and a follow-up written in the notch" width="560">
 
@@ -56,4 +58,4 @@ open dist/Notch.app
 
 ## Credits
 
-[DynamicNotchKit’s NotchView](https://github.com/MrKai77/DynamicNotchKit/blob/cd0b3e52d537db115ad3a9d89601f20e0bee8d27/Sources/DynamicNotchKit/Views/NotchView.swift) is the basis for the top-anchored content reveal. The cutout geometry, animated shoulders and lower corners also adapt Kai Azim’s MIT-licensed implementation. [Boring Notch’s hover transition](https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/ContentView.swift#L123-L128) informed the separate opening and closing motion. [Agent Notch](https://github.com/Forichok/Agent-Notch) provided a reference for agent activity beside the camera. [License](LICENSE) · [DynamicNotchKit license](Licenses/DynamicNotchKit.txt)
+[DynamicNotchKit’s NotchView](https://github.com/MrKai77/DynamicNotchKit/blob/cd0b3e52d537db115ad3a9d89601f20e0bee8d27/Sources/DynamicNotchKit/Views/NotchView.swift) is the basis for the top-anchored content reveal. The cutout geometry, animated shoulders and lower corners also adapt Kai Azim’s MIT-licensed implementation. [Boring Notch’s hover transition](https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/ContentView.swift#L123-L128) informed the separate opening and closing motion. Its [closed music layout](https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/ContentView.swift#L389-L484) and [four-bar visualizer](https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/components/Music/MusicVisualizer.swift#L28-L102) informed the compact playback wings. Player icons come from the music applications installed on the Mac. [Agent Notch](https://github.com/Forichok/Agent-Notch) provided a reference for agent activity beside the camera. [License](LICENSE) · [DynamicNotchKit license](Licenses/DynamicNotchKit.txt)

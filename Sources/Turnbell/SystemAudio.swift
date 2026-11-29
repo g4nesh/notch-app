@@ -7,6 +7,8 @@ import SwiftUI
 final class SystemAudio: ObservableObject {
     static let shared = SystemAudio()
     @Published private(set) var isPlaying = false
+    @Published private(set) var outputPlayers = Set<MediaPlayer>()
+    @Published private(set) var hasOtherOutput = false
     @Published private(set) var outputName = "Audio output"
     @Published private(set) var volume: Float?
     @Published private(set) var isMuted: Bool?
@@ -80,13 +82,33 @@ final class SystemAudio: ObservableObject {
         let muted = muteAddress.map { scalar(device, $0, default: UInt32(0)) != 0 } ?? level.map { $0 == 0 }
         if volume != level { volume = level }
         if isMuted != muted { isMuted = muted }
-        let playing: Bool
+        var players = Set<MediaPlayer>()
+        var other = false
         if #available(macOS 14.2, *) {
-            playing = audioProcesses().contains { scalar($0, Self.address(kAudioProcessPropertyIsRunningOutput), default: UInt32(0)) != 0 }
+            let running = Self.address(kAudioProcessPropertyIsRunningOutput)
+            for process in audioProcesses() where scalar(process, running, default: UInt32(0)) != 0 {
+                if let player = MediaPlayer.audioSource(bundleID: bundleID(of: process)) {
+                    players.insert(player)
+                } else {
+                    other = true
+                }
+            }
         } else {
-            playing = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
+            other = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
         }
+        if outputPlayers != players { outputPlayers = players }
+        if hasOtherOutput != other { hasOtherOutput = other }
+        let playing = other || !players.isEmpty
         if isPlaying != playing { isPlaying = playing }
+    }
+
+    @available(macOS 14.2, *)
+    private func bundleID(of process: AudioObjectID) -> String? {
+        var address = Self.address(kAudioProcessPropertyBundleID)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value?.takeRetainedValue() as String?
     }
 
     static private func address(_ selector: AudioObjectPropertySelector, output: Bool = false) -> AudioObjectPropertyAddress {

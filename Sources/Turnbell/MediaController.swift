@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import OSLog
 import SwiftUI
 
@@ -15,11 +16,14 @@ final class MediaController: ObservableObject {
     var isPlaying: Bool { nowPlaying?.isPlaying == true }
 
     private let client: MediaPlayerClient
+    // An explicitly paused or stopped player can keep its Core Audio stream open.
+    @Published private var inactivePlayers = Set<MediaPlayer>()
     private var tracks: [MediaTrack] = [] // Most recently changed first; playing takes priority over paused.
     private var versions: [MediaPlayer: UInt] = [:]
     private var processes: [MediaPlayer: pid_t] = [:]
     private var reading: [MediaPlayer: UUID] = [:]
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+    private var outputSubscription: AnyCancellable?
 
     init(client: MediaPlayerClient = .system, observe: Bool = true) {
         self.client = client
@@ -44,6 +48,9 @@ final class MediaController: ObservableObject {
                 tokens.append((workspace, token))
             }
             refresh()
+            outputSubscription = SystemAudio.shared.$outputPlayers.dropFirst().sink { [weak self] _ in
+                self?.refresh()
+            }
         }
     }
 
@@ -58,6 +65,11 @@ final class MediaController: ObservableObject {
 
     deinit { for (center, token) in tokens { center.removeObserver(token) } }
 
+    func compactPlayer(outputPlayers: Set<MediaPlayer>) -> MediaPlayer? {
+        if let current = nowPlaying, current.isPlaying { return current.player }
+        return MediaPlayer.allCases.first { outputPlayers.contains($0) && !inactivePlayers.contains($0) }
+    }
+
     func refresh() {
         var available: [MediaPlayer] = []
         for player in MediaPlayer.allCases {
@@ -67,7 +79,7 @@ final class MediaController: ObservableObject {
                 versions[player, default: 0] &+= 1
                 permissions[player] = nil
                 reading[player] = nil
-                update(nil, for: player)
+                update(nil, for: player, observed: false)
             }
             guard let pid else { continue }
             available.append(player)
@@ -97,16 +109,19 @@ final class MediaController: ObservableObject {
         case "stopped": update(nil, for: player)
         case "playing", "paused":
             let known = tracks.first { $0.player == player }
-            guard let title = (info["Name"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? known?.title else {
-                refresh(); return
-            }
+            let title = (info["Name"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? known?.title ?? ""
             let artist = info["Artist"] as? String ?? (title == known?.title ? known?.artist : nil) ?? ""
             update(MediaTrack(player: player, title: title, artist: artist, isPlaying: state == "playing"), for: player)
+            if title.isEmpty { refresh() }
         default: refresh()
         }
     }
 
-    private func update(_ track: MediaTrack?, for player: MediaPlayer) {
+    private func update(_ track: MediaTrack?, for player: MediaPlayer, observed: Bool = true) {
+        let inactive = observed && track?.isPlaying != true
+        if inactive != inactivePlayers.contains(player) {
+            if inactive { inactivePlayers.insert(player) } else { inactivePlayers.remove(player) }
+        }
         guard tracks.first(where: { $0.player == player }) != track else { return }
         tracks.removeAll { $0.player == player }
         if let track { tracks.insert(track, at: 0) }

@@ -6,16 +6,22 @@ struct MediaPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Image(systemName: media.isPlaying ? "waveform" : "music.note")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.notchBlue)
-                    .frame(width: 35, height: 35)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.notchBlue.opacity(0.13)))
-                    .accessibilityHidden(true)
+                if let player = media.nowPlaying?.player {
+                    PlayerMark(player: player, size: 32)
+                        .frame(width: 35, height: 35).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 17, weight: .medium)).foregroundStyle(Color.notchBlue)
+                        .frame(width: 35, height: 35)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.notchBlue.opacity(0.13)))
+                        .accessibilityHidden(true)
+                }
                 if let track = media.nowPlaying {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: track.title).font(.system(size: 13, weight: .semibold))
-                        Text(verbatim: track.artist.isEmpty ? track.player.name : "\(track.artist) · \(track.player.name)")
+                        Text(verbatim: track.title.isEmpty ? track.player.name : track.title)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(verbatim: track.title.isEmpty ? (track.isPlaying ? "Playing" : "Paused") :
+                                (track.artist.isEmpty ? track.player.name : "\(track.artist) · \(track.player.name)"))
                             .font(.system(size: 10)).foregroundStyle(.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 1) {

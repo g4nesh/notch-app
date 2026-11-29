@@ -67,3 +67,17 @@ private final class MediaFixture: @unchecked Sendable {
     media.receive(["Player State": "Stopped"], from: .spotify)
     #expect(media.nowPlaying == nil)
 }
+
+@Test @MainActor func compactPlayerUsesOutputOwnerUntilTransportReportsItStopped() {
+    let media = MediaController(client: MediaFixture().client, observe: false)
+    #expect(media.compactPlayer(outputPlayers: []) == nil)
+    #expect(media.compactPlayer(outputPlayers: [.spotify]) == .spotify)
+    media.receive(["Player State": "Playing"], from: .spotify)
+    #expect(media.isPlaying && media.compactPlayer(outputPlayers: []) == .spotify)
+    media.receive(["Player State": "Paused"], from: .spotify)
+    #expect(!media.isPlaying)
+    #expect(media.compactPlayer(outputPlayers: [.spotify]) == nil)
+    #expect(media.compactPlayer(outputPlayers: [.spotify, .music]) == .music)
+    media.receive(["Player State": "Stopped"], from: .music)
+    #expect(media.compactPlayer(outputPlayers: [.spotify, .music]) == nil)
+}

@@ -10,6 +10,14 @@ enum MediaPlayer: String, CaseIterable {
         .init(self == .spotify ? "com.spotify.client.PlaybackStateChanged" : "com.apple.Music.playerInfo")
     }
     var eventClass: String { self == .spotify ? "spfy" : "hook" }
+
+    static func audioSource(bundleID: String?) -> MediaPlayer? {
+        guard let id = bundleID?.lowercased() else { return nil }
+        if id == spotify.rawValue || id == "com.spotify.client.helper" || id.hasPrefix("com.spotify.client.helper.") {
+            return .spotify
+        }
+        return id == music.rawValue.lowercased() ? .music : nil
+    }
 }
 
 struct MediaTrack: Equatable {
@@ -47,10 +55,10 @@ struct MediaPlayerClient {
         },
         read: { player, pid in
             let state = try property("pPlS", pid: pid)?.enumCodeValue
-            guard state == code("kPSP") || state == code("kPSp"),
-                  let title = try property("pnam", parent: "pTrk", pid: pid)?.stringValue, !title.isEmpty else { return nil }
+            guard state == code("kPSP") || state == code("kPSp") else { return nil }
+            let title = try? property("pnam", parent: "pTrk", pid: pid)?.stringValue
             let artist = try? property("pArt", parent: "pTrk", pid: pid)?.stringValue
-            return MediaTrack(player: player, title: title, artist: artist ?? "", isPlaying: state == code("kPSP"))
+            return MediaTrack(player: player, title: title ?? "", artist: artist ?? "", isPlaying: state == code("kPSP"))
         },
         send: { player, pid, command in
             _ = try event(player.eventClass, command.rawValue, pid: pid)

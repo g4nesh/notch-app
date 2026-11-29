@@ -21,10 +21,11 @@ struct NotchSurface: View {
     @ObservedObject var media: MediaController
     @ObservedObject var audio: SystemAudio
     let openSound: () -> Void
+    let compactPlayback: CompactPlayback?
 
     private let secondary = Color(white: 0.66)
     private var active: Bool { !activities.isEmpty }
-    private var soundPlaying: Bool { media.isPlaying || audio.isPlaying }
+    private var soundPlaying: Bool { media.compactPlayer(outputPlayers: audio.outputPlayers) != nil || audio.hasOtherOutput }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,37 +47,40 @@ struct NotchSurface: View {
     }
 
     private var handle: some View {
-        ZStack(alignment: .trailing) {
+        ZStack {
             Button(action: open) {
-                ZStack(alignment: .bottom) {
+                ZStack {
                     Color.clear
-                    if layout.attached {
-                        HStack {
-                            Circle().fill(active ? Color.notchBlue : Color(white: 0.38)).frame(width: 4, height: 4)
-                            Spacer()
-                            if !soundPlaying {
-                                Circle().fill(active ? Color.notchBlue : Color(white: 0.38)).frame(width: 4, height: 4)
-                            }
-                        }.padding(.horizontal, 13)
-                        .frame(maxHeight: .infinity)
+                    if !layout.attached && compactPlayback == nil {
+                        Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
                     }
-                    Capsule().fill(active ? Color.notchBlue : Color(white: 0.42))
-                        .frame(width: layout.attached ? 22 : 24, height: 2)
-                        .padding(.bottom, layout.attached ? 1 : 5)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
-            if soundPlaying {
-                Button(action: openSound) {
-                    Image(systemName: "waveform")
-                        .font(.system(size: layout.attached ? 11 : 8, weight: .semibold))
-                        .foregroundStyle(Color.notchBlue)
-                        .frame(width: 26, height: layout.frame.height)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .accessibilityLabel("Open sound controls").help("Open sound controls")
+
+            if let compactPlayback {
+                let metrics = CompactPlaybackMetrics(height: layout.frame.height)
+                HStack(spacing: 0) {
+                    Button(action: openSound) {
+                        PlayerMark(player: compactPlayback.player, size: metrics.mark)
+                            .padding(.leading, layout.attached ? 4 : 0)
+                            .frame(width: metrics.wing, height: layout.frame.height)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Open \(compactPlayback.player?.name ?? "audio") controls")
+                    Spacer(minLength: 0)
+                    Button(action: openSound) {
+                        PlaybackBars(playing: compactPlayback.playing)
+                            .frame(width: 16, height: 16)
+                            .padding(.trailing, layout.attached ? 4 : 0)
+                            .frame(width: metrics.wing, height: layout.frame.height)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Open sound controls")
+                }
+                .buttonStyle(.plain)
             }
         }
     }
