@@ -108,3 +108,22 @@ private func post(_ store: CompletionStore, id: UUID = UUID(), source: String = 
     #expect(NotchSessionAction(event: event(.codex, "../other")) == nil)
     #expect(NotchSessionAction(event: event(.claude, nil)) == nil)
 }
+
+@Test func localChecksReachBothAcknowledgmentsWithoutEnteringHistory() throws {
+    try withStore { store in
+        let session = "notch-check:" + UUID().uuidString
+        for source in AgentSource.allCases {
+            let id = UUID()
+            let object = ["source": source.rawValue, "project": "Local check", "id": id.uuidString,
+                          "sessionID": session, "finishedAt": "2026-04-02T10:00:00Z"]
+            let url = store.inbox.appendingPathComponent(id.uuidString + ".json")
+            try JSONEncoder().encode(object).write(to: url, options: .atomic)
+        }
+        let result = try store.importFiles()
+        #expect(Set(result.checks.map(\.source)) == Set(AgentSource.allCases))
+        #expect(result.arrivals.isEmpty)
+        #expect(result.history.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: store.historyFile.path))
+        #expect(!isLocalCheckSession("notch-check:arbitrary"))
+    }
+}

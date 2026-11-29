@@ -18,8 +18,8 @@ export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$root/.build/ModuleCa
 export SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$CLANG_MODULE_CACHE_PATH}"
 mkdir -p "$root/dist" "$CLANG_MODULE_CACHE_PATH"
 staging=$(mktemp -d "$root/dist/.turnbell-build.XXXXXX")
-app="$staging/Turnbell.app"
-output="$root/dist/Turnbell.app"
+app="$staging/Notch.app"
+output="$root/dist/Notch.app"
 publish_lock="$root/dist/.turnbell-publish.lock"
 lock_held=false
 cleanup() {
@@ -46,16 +46,16 @@ if [[ "${1:-}" == --universal ]]; then
         binaries+=("$bin_path/Turnbell")
         helpers+=("$bin_path/turnbell-hook")
     done
-    /usr/bin/lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Turnbell"
+    /usr/bin/lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Notch"
     /usr/bin/lipo -create "${helpers[@]}" -output "$app/Contents/Helpers/turnbell-hook"
 else
     swift build -c release
     bin_path=$(swift build -c release --show-bin-path)
-    cp "$bin_path/Turnbell" "$app/Contents/MacOS/"
+    cp "$bin_path/Turnbell" "$app/Contents/MacOS/Notch"
     cp "$bin_path/turnbell-hook" "$app/Contents/Helpers/"
 fi
 
-swift -module-cache-path "$CLANG_MODULE_CACHE_PATH" scripts/make-icon.swift "$app/Contents/Resources/Turnbell.icns"
+swift -module-cache-path "$CLANG_MODULE_CACHE_PATH" scripts/make-icon.swift "$app/Contents/Resources/Notch.icns"
 /usr/bin/codesign --force --sign - --identifier com.g4nesh.Turnbell.hook "$app/Contents/Helpers/turnbell-hook"
 /usr/bin/codesign --force --sign - "$app"
 /usr/bin/codesign --verify --strict --deep "$app"

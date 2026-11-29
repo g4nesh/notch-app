@@ -1,6 +1,12 @@
 import Foundation
 import os
 
+func isLocalCheckSession(_ session: String?) -> Bool {
+    let prefix = "notch-check:"
+    guard let session, session.hasPrefix(prefix) else { return false }
+    return UUID(uuidString: String(session.dropFirst(prefix.count))) != nil
+}
+
 enum AgentSource: String, Codable, CaseIterable {
     case codex, claude
 
@@ -21,7 +27,7 @@ struct CompletionEvent: Identifiable, Codable, Equatable {
     let sessionID: String?
 
     static func preview(_ source: AgentSource) -> Self {
-        .init(id: UUID(), source: source, project: "Turnbell preview", finishedAt: Date(),
+        .init(id: UUID(), source: source, project: "Local check", finishedAt: Date(),
               summary: nil, sessionID: nil)
     }
 }
@@ -29,6 +35,7 @@ struct CompletionEvent: Identifiable, Codable, Equatable {
 struct ImportResult {
     let history: [CompletionEvent]
     let arrivals: [CompletionEvent]
+    let checks: [CompletionEvent]
 }
 
 /// The hook's atomic rename is the handoff. Commit history before acknowledging files
@@ -62,6 +69,7 @@ struct CompletionStore {
             options: [.skipsHiddenFiles])
         var acknowledged: [URL] = []
         var arrivals: [CompletionEvent] = []
+        var checks: [CompletionEvent] = []
         var known = Set(history.map(\.id))
         let decoder = JSONDecoder()
         let whole = Date.ISO8601FormatStyle()
@@ -88,7 +96,11 @@ struct CompletionStore {
             guard let event = try? decoder.decode(CompletionEvent.self, from: data),
                   event.id == id, !event.project.isEmpty, event.project.count <= 256,
                   known.insert(id).inserted else { continue }
-            arrivals.append(event)
+            if isLocalCheckSession(event.sessionID) {
+                checks.append(event)
+            } else {
+                arrivals.append(event)
+            }
         }
 
         arrivals.sort { ($0.finishedAt, $0.id.uuidString) < ($1.finishedAt, $1.id.uuidString) }
@@ -102,7 +114,7 @@ struct CompletionStore {
         // A cleanup failure must not suppress a reminder already committed to history.
         // A later scan recognizes the saved UUID and retries the removal.
         for url in acknowledged { try? files.removeItem(at: url) }
-        return ImportResult(history: recent, arrivals: arrivals)
+        return ImportResult(history: recent, arrivals: arrivals, checks: checks)
     }
 
     private func loadHistory() throws -> [CompletionEvent] {
@@ -167,7 +179,7 @@ final class InboxMonitor {
     private func scan() {
         do {
             let result = try store.importFiles()
-            if firstScan || !result.arrivals.isEmpty { receive(result, firstScan) }
+            if firstScan || !result.arrivals.isEmpty || !result.checks.isEmpty { receive(result, firstScan) }
             firstScan = false
         } catch {
             log.error("Unable to import completions; retrying.")

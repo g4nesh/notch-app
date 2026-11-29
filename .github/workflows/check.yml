@@ -1,4 +1,4 @@
-name: Check Turnbell
+name: Check macOS app
 
 on:
   push:
@@ -17,10 +17,10 @@ jobs:
       - name: Build universal app
         run: ./scripts/build-app.sh --universal
       - name: Exercise packaged integration helper
-        run: /usr/bin/python3 Integrations/test_bridge.py dist/Turnbell.app/Contents/Helpers/turnbell-hook
+        run: /usr/bin/python3 Integrations/test_bridge.py dist/Notch.app/Contents/Helpers/turnbell-hook
       - name: Archive app
-        run: ditto -c -k --keepParent dist/Turnbell.app dist/Turnbell-macOS.zip
+        run: ditto -c -k --keepParent dist/Notch.app dist/Notch-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Turnbell-macOS
-          path: dist/Turnbell-macOS.zip
+          name: Notch-macOS
+          path: dist/Notch-macOS.zip

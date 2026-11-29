@@ -1,0 +1,263 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct NotchSurface: View {
+    let content: NotchContent
+    let layout: NotchLayout
+    let page: NotchPage
+    let pinned: Bool
+    let activities: [ActivitySession]
+    let history: [CompletionEvent]
+    let select: (NotchPage) -> Void
+    let togglePin: () -> Void
+    let dismiss: () -> Void
+    let open: () -> Void
+    let settings: () -> Void
+    let openShelf: () -> Void
+
+    private let secondary = Color(white: 0.66)
+    private let mint = Color(red: 0.62, green: 0.91, blue: 0.76)
+    private var active: Bool { !activities.isEmpty }
+
+    var body: some View {
+        let shape = NotchOutline(attached: layout.attached, expanded: content.expanded)
+        VStack(spacing: 0) {
+            switch content {
+            case .idle: handle
+            case .completion(let event): completion(event)
+            case .activity: expanded
+            }
+        }
+        .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
+        .background {
+            LinearGradient(colors: [.black, .black, Color(red: 0.045, green: 0.052, blue: 0.056)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .clipShape(shape)
+        .foregroundStyle(Color.white)
+        .environment(\.colorScheme, .dark)
+        .onDrop(of: [.fileURL], delegate: NotchDrop(openShelf: openShelf))
+    }
+
+    private var handle: some View {
+        Button(action: open) {
+            ZStack(alignment: .bottom) {
+                Color.clear
+                if layout.attached {
+                    HStack {
+                        Circle().fill(active ? mint : Color(white: 0.38)).frame(width: 4, height: 4)
+                        Spacer()
+                        Circle().fill(active ? mint : Color(white: 0.38)).frame(width: 4, height: 4)
+                    }.padding(.horizontal, 11)
+                    .frame(maxHeight: .infinity)
+                }
+                Capsule().fill(active ? mint : Color(white: 0.42))
+                    .frame(width: layout.attached ? 22 : 24, height: 2)
+                    .padding(.bottom, layout.attached ? 1 : 5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
+    }
+
+    private func completion(_ event: CompletionEvent) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Button(action: open) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 6) {
+                            NotchAgentMark(source: event.source, size: 13)
+                            Text(event.source.displayName).font(.system(size: 11, weight: .semibold))
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear.frame(width: layout.cameraWidth)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(mint)
+                            Text("Finished").font(.system(size: 10, weight: .medium))
+                        }.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .frame(height: layout.headerHeight)
+                    HStack(spacing: 7) {
+                        Text(event.project)
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.right").foregroundStyle(secondary)
+                            .font(.system(size: 8, weight: .semibold))
+                        Spacer(minLength: 28)
+                    }.frame(height: 35)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(event.source.displayName) finished in \(event.project). Open activity.")
+            control("xmark", label: "Close", action: dismiss).padding(.bottom, 8)
+        }
+        .padding(.horizontal, layout.attached ? 22 : 16)
+    }
+
+    private var expanded: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle().fill(active ? mint : Color(white: 0.48)).frame(width: 5, height: 5)
+                    Text(active ? "\(activities.count) running" : "Idle")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(active ? mint : secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: layout.cameraWidth)
+                PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: layout.headerHeight)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: togglePin)
+            .help(pinned ? "Click to unpin" : "Click to keep open")
+            HStack(spacing: 4) {
+                tab(.activity, name: "Activity", symbol: "waveform.path.ecg")
+                tab(.shelf, name: "Shelf", symbol: "tray")
+                Spacer(minLength: 2)
+                control(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin panel" : "Keep panel open",
+                        selected: pinned, action: togglePin)
+                control("slider.horizontal.3", label: "Settings and connection checks", action: settings)
+                control("xmark", label: "Close", action: dismiss)
+            }.frame(height: 41)
+            if page == .shelf {
+                FileShelfView()
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if active {
+                            sectionTitle("In progress", count: activities.count)
+                            ForEach(activities) { session in activityRow(session) }
+                        } else {
+                            HStack(spacing: 11) {
+                                Image(systemName: "waveform.path")
+                                    .font(.system(size: 16, weight: .medium)).foregroundStyle(secondary)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("No active turns reported")
+                                        .font(.system(size: 13, weight: .medium))
+                                    Button("Check agent connections", action: settings)
+                                        .font(.system(size: 10)).foregroundStyle(mint)
+                                        .buttonStyle(.plain)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 11).frame(height: 54)
+                            .background(rowBackground)
+                            .padding(.top, 3)
+                        }
+                        if !history.isEmpty {
+                            sectionTitle("Recent", count: nil).padding(.top, 6)
+                            ForEach(history) { event in historyRow(event) }
+                        }
+                    }
+                }
+                .scrollIndicators(.automatic)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, layout.attached ? 20 : 16)
+        .padding(.bottom, 13)
+    }
+
+    private func tab(_ value: NotchPage, name: String, symbol: String) -> some View {
+        Button { select(value) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                Text(name).font(.system(size: 12, weight: .semibold))
+            }
+            .padding(.horizontal, 10).frame(height: 26)
+            .foregroundStyle(page == value ? Color.white : secondary)
+            .background(Capsule().fill(page == value ? Color(white: 0.145) : .clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(page == value ? .isSelected : [])
+    }
+
+    private func control(_ symbol: String, label: String, selected: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .foregroundStyle(selected ? mint : secondary)
+                .background(Circle().fill(selected ? mint.opacity(0.13) : Color(white: 0.095)))
+        }
+        .buttonStyle(.plain).accessibilityLabel(label).help(label)
+    }
+
+    private func sectionTitle(_ name: String, count: Int?) -> some View {
+        HStack(spacing: 6) {
+            Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(secondary)
+            if let count {
+                Text("\(count)").font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(mint)
+            }
+            Spacer()
+        }.padding(.leading, 3).frame(height: 21)
+    }
+
+    private var rowBackground: some View {
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .fill(Color(white: 0.095))
+    }
+
+    private func activityRow(_ session: ActivitySession) -> some View {
+        HStack(spacing: 9) {
+            NotchAgentMark(source: session.source, size: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(session.project).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(session.lastTool.map { "\(session.source.displayName) · \($0)" } ?? "\(session.source.displayName) · Working")
+                    .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                let seconds = max(0, Int(tick.date.timeIntervalSince(session.startedAt)))
+                let text = seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
+                    : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                HStack(spacing: 4) {
+                    Circle().fill(mint).frame(width: 4, height: 4)
+                    Text(text).font(.system(size: 10, weight: .medium).monospacedDigit())
+                }
+                .foregroundStyle(mint)
+                .padding(.horizontal, 7).frame(height: 20)
+                .background(Capsule().fill(mint.opacity(0.09)))
+                .accessibilityLabel("Running for \(seconds) seconds")
+            }
+        }
+        .padding(.horizontal, 10).frame(height: 44)
+        .background(rowBackground)
+        .padding(.bottom, 3)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func historyRow(_ event: CompletionEvent) -> some View {
+        HStack(spacing: 9) {
+            NotchAgentMark(source: event.source, size: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.project).font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.middle)
+                Text(event.source.displayName).font(.system(size: 10)).foregroundStyle(secondary)
+            }
+            Spacer(minLength: 6)
+            Text(event.finishedAt, format: Calendar.current.isDateInToday(event.finishedAt)
+                    ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day())
+                .font(.system(size: 10).monospacedDigit()).foregroundStyle(secondary).fixedSize()
+            if let action = NotchSessionAction(event: event) { NotchSessionButton(action: action) }
+        }
+        .padding(.horizontal, 7).frame(height: 40)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct NotchDrop: DropDelegate {
+    let openShelf: () -> Void
+
+    func dropEntered(info: DropInfo) { openShelf() }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
+    func performDrop(info: DropInfo) -> Bool {
+        FileShelfView.receiveDrop(info.itemProviders(for: [.fileURL]))
+    }
+}

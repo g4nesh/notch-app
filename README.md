@@ -1,58 +1,53 @@
-# Turnbell
+# Personal MacBook notch
 
-A quiet completion bell for your MacBook notch. When Codex or Claude Code finishes a local turn, the agent’s mark and project name appear at the top of the screen for six seconds. Your current app keeps keyboard focus. Click the reminder to see recent turns.
+Hover over the camera cutout to see what your local Codex and Claude Code sessions are doing. Each active row shows the project, elapsed time and most recent reported tool step. When a turn finishes, a quiet reminder appears at the notch. The interface has no product title.
 
-<img src="docs/preview-compact.png" alt="A completed agent turn appearing at the MacBook notch" width="560">
+<img src="docs/preview-history.png" alt="Agent activity at the MacBook notch" width="560">
 
-## Install
+## Open it
 
-Download **Turnbell-macOS.zip** from the [latest release](https://github.com/g4nesh/turnbell/releases/latest), unzip it, and move **Turnbell.app** into Applications. Open the app and choose **Connect** for the agents you use. The bell in the menu bar opens connections, recent turns, and previews.
+Download the universal app from the [latest release](https://github.com/g4nesh/notch-app/releases/latest), unzip it, move **Notch.app** into Applications, and open it. It supports macOS 13 or later on Apple silicon and Intel. The downloadable build has an ad hoc signature. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
-Turnbell runs on macOS 13 or later on Apple silicon and Intel. The release has an ad hoc signature. [Apple’s guide](https://support.apple.com/en-us/102445) explains how to open an app from a developer you trust if Gatekeeper asks. You can also build it yourself.
+- **Hover** over the black camera housing, its side dots, or its lower lip. Move away to collapse. On a display without a camera cutout, use the top-center handle.
+- **Click** the notch, the little screen icon in the menu bar, or the Dock icon to open the panel. The pin keeps it open while you work. Right-click the menu-bar icon for enable, pause reminders, and open-at-login controls.
+- **Activity** shows current turns and the 40 most recent completions. Use the arrow to reopen a Codex chat or the copy button for a terminal resume command.
+- **Shelf** holds files for later. Drag files from Finder to the notch, or use **Choose files**. Drag an item out, reveal it in Finder, or remove its reference with the × button. The shelf persists across launches.
+- The battery indicator shows the Mac’s own charge level. The panel respects Reduce Motion and keeps keyboard focus in your current app when opened by hovering.
 
-## Connections
+## Connections and verification
 
-| Agent | Setup |
+Open the sliders in the notch, or right-click its menu-bar icon and choose **Settings & diagnostics**. Connect each agent you use.
+
+| Agent | Where to check |
 | --- | --- |
-| Codex | In Turnbell, click **Connect** beside Codex. In Codex, open **Settings → Hooks**, or run `/hooks` in the CLI, then review and trust Turnbell’s **Stop** hook. Try a new local turn. |
-| Claude Code | Click **Connect** beside Claude Code, then open a fresh Claude Code session in the terminal or the desktop app’s local **Code** tab. If Claude asks you to review the hook, approve it there. |
+| Codex | In **Settings → Hooks**, or `/hooks` in the CLI, review and trust the installed commands. Start a new local turn. |
+| Claude Code | Start a fresh local Code session or check `/hooks` in the CLI after connecting. |
 
-Turnbell uses the completion hooks in local Codex sessions and Claude Code. Hosted cloud runs and ordinary ChatGPT or Claude conversations have no local completion event for Turnbell to receive. Use **Preview reminder** to try the visuals anytime. [Codex hook reference](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook reference](https://code.claude.com/docs/en/hooks)
+The settings window reports hook installation, Codex trust when the engine exposes it, the latest real agent signal, and when the camera target last detected your pointer. **Run check** sends temporary activity and finish events through both providers’ local helper paths. The live app must observe them before the check can pass. Test events stay out of activity and history. Actual provider approval and delivery are reported separately.
 
-## Daily use
+Tracking starts on a local prompt submission. A tool request updates the running row, and a finish or reported interruption clears it. A crashed session with no further signal expires after one hour. These integrations cover local agent sessions. Ordinary web chats and hosted cloud runs do not send these hooks to the Mac. [Codex hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 
-- Click a reminder or choose **Recent turns** to open the last 40 completions, newest first. A burst of completions plays in sequence.
-- Use the arrow on a Codex row to reopen that chat in the desktop app. The copy button gives you a terminal resume command for Claude Code, or for Codex when its desktop app is unavailable.
-- Choose **Pause reminders** to keep recording turns quietly. When you launch Turnbell after time away, completed turns go straight into history.
-- Choose **Open at Login** if you want Turnbell to start with your Mac.
-- Turnbell uses the MacBook’s camera housing when available. An external-only setup gets a small floating panel below the menu bar. The panel respects Reduce Motion.
+<img src="docs/preview-compact.png" alt="A finished turn at the notch" width="560">
 
-<img src="docs/preview-history.png" alt="The recent turns panel with Codex and Claude completions" width="560">
+## Local data
 
-## Local data and removal
+The app stores the provider, project folder name, session identifier, timing, and a short tool category. It discards prompts, responses and tool arguments. File shelf entries are local file references. The app does not upload this data.
 
-The helper records the provider, project folder’s name, completion time, event ID, and session ID when available. It discards prompt and response text. Turnbell runs locally, without API keys, a server, or a transcript reader.
+The installer merges hooks into `~/.codex/hooks.json` and `~/.claude/settings.json`. It honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR` when set in the helper’s environment. The original application-support directory (`~/Library/Application Support/Turnbell/`) and bundle identifier are retained for existing settings, history, and hook approvals.
 
-Each connection adds one command to the provider’s existing Stop hooks. Codex uses `~/.codex/hooks.json` and Claude Code uses `~/.claude/settings.json`. The hook installer honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR` when set in its environment. A Finder-launched app generally uses the defaults. For custom locations, invoke the bundled helper from the shell where those variables are set.
+To remove the app, disconnect both providers in settings, turn off **Open at Login** if enabled, quit, then remove the app and its application-support folder.
 
-Turnbell stores its helper, incoming events and recent history in `~/Library/Application Support/Turnbell/`. To uninstall, disconnect both agents in **Connections**, turn off **Open at Login** if enabled, quit Turnbell, and remove the app and that folder.
+## Build and test
 
-## Build from source
-
-Install the Xcode command line tools with Swift 6 or later, then run these commands from the checkout.
-
-```sh
-./scripts/build-app.sh
-open dist/Turnbell.app
-```
-
-Use `./scripts/build-app.sh --universal` to build for both processor architectures. The app and its helper use Apple frameworks and have no external package dependencies.
+Use Xcode Command Line Tools with Swift 6 or later.
 
 ```sh
 swift test
-/usr/bin/python3 Integrations/test_bridge.py dist/Turnbell.app/Contents/Helpers/turnbell-hook
+./scripts/build-app.sh --universal
+/usr/bin/python3 Integrations/test_bridge.py dist/Notch.app/Contents/Helpers/turnbell-hook
+open dist/Notch.app
 ```
 
 ## Credits
 
-[Boring Notch](https://github.com/TheBoredTeam/boring.notch) inspired the expanding notch interaction. The cutout geometry and silhouette adapt Kai Azim’s [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit/tree/cd0b3e52d537db115ad3a9d89601f20e0bee8d27). [Agent Notch](https://github.com/Forichok/Agent-Notch) provided another reference for showing agent activity beside the camera. Turnbell’s completion workflow, event store, connections UI and hooks were built for this app. [Turnbell license](LICENSE) · [DynamicNotchKit license](Licenses/DynamicNotchKit.txt)
+[Boring Notch](https://github.com/TheBoredTeam/boring.notch) inspired the hover and shelf interactions. The screen cutout calculation and silhouette adapt Kai Azim’s [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit/tree/cd0b3e52d537db115ad3a9d89601f20e0bee8d27). [Agent Notch](https://github.com/Forichok/Agent-Notch) provided a reference for agent activity beside the camera. [License](LICENSE) · [DynamicNotchKit license](Licenses/DynamicNotchKit.txt)

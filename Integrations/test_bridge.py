@@ -113,6 +113,64 @@ class BridgeTests(unittest.TestCase):
         self.run_helper("remove", "claude")
         self.assertEqual(json.loads(real_path.read_text()), {"theme": "dark", "hooks": {"Stop": [{"hooks": [OTHER]}]}})
 
+    def test_upgrade_keeps_stop_command_and_unrelated_configuration(self):
+        self.run_helper("install", "codex")
+        latest = json.loads(self.codex.read_text())
+        original_stop = latest["hooks"]["Stop"]
+        legacy = {"version": 1, "hooks": {"Stop": original_stop, "UserPromptSubmit": [{"hooks": [OTHER]}]}}
+        self.codex.write_text(json.dumps(legacy))
+        partial = json.loads(self.run_helper("inspect", "codex").stdout)
+        self.assertTrue(partial["events"]["Stop"])
+        self.assertFalse(partial["events"]["UserPromptSubmit"])
+        self.assertEqual(self.run_helper("status", "codex").stdout.strip(), "not installed")
+        self.run_helper("install", "codex")
+        actual = json.loads(self.codex.read_text())
+        self.assertEqual(actual["hooks"]["Stop"], original_stop)
+        self.assertEqual(actual["hooks"]["UserPromptSubmit"][0], {"hooks": [OTHER]})
+        self.assertTrue(all(json.loads(self.run_helper("inspect", "codex").stdout)["events"].values()))
+        self.run_helper("remove", "codex")
+        self.assertEqual(json.loads(self.codex.read_text()), {"version": 1, "hooks": {"UserPromptSubmit": [{"hooks": [OTHER]}]}})
+
+    def test_activity_lifecycle_tool_progress_privacy_and_late_stop(self):
+        activity = self.inbox.parent / "Activity"
+        def send(provider, name, **fields):
+            payload = dict(STOP, hook_event_name=name, **fields)
+            self.run_helper("deliver", provider, input=json.dumps(payload))
+        def active():
+            return {item["source"]: item for f in activity.glob("*.json") if (item := json.loads(f.read_text()))}
+
+        for provider in ("codex", "claude"):
+            send(provider, "UserPromptSubmit", prompt="secret prompt", turn_id="first")
+        self.assertEqual(set(active()), {"codex", "claude"})
+        self.assertNotEqual(active()["codex"]["id"], active()["claude"]["id"])
+        started = active()["codex"]["startedAt"]
+        send("codex", "UserPromptSubmit", turn_id="first")
+        send("codex", "PreToolUse", tool_name="Bash", tool_input={"command": "private arguments"}, turn_id="first")
+        self.assertEqual(active()["codex"]["lastTool"], "Shell requested")
+        self.assertEqual(active()["codex"]["startedAt"], started)
+        self.assertNotIn("secret", json.dumps(active()))
+        self.assertNotIn("private", json.dumps(active()))
+        send("codex", "UserPromptSubmit", turn_id="second")
+        send("codex", "Stop", turn_id="first")
+        self.assertEqual(active()["codex"]["turnID"], "second")
+        send("codex", "Interrupt", turn_id="second")
+        self.assertEqual(set(active()), {"claude"})
+        send("claude", "StopFailure")
+        self.assertEqual(active(), {})
+        self.assertEqual(len(list(self.inbox.glob("*.json"))), 1)
+
+        send("claude", "UserPromptSubmit")
+        send("claude", "PreToolUse", tool_name="unpublished confidential tool name")
+        self.assertEqual(active()["claude"]["lastTool"], "Tool requested")
+        send("claude", "Stop")
+        self.assertEqual(active(), {})
+        self.assertEqual(len(list(self.inbox.glob("*.json"))), 2)
+        send("claude", "UserPromptSubmit")
+        send("claude", "SessionEnd")
+        self.assertEqual(active(), {})
+        send("claude", "UserPromptSubmit", agent_id="subagent-id")
+        self.assertEqual(active(), {})
+
     def test_default_locations_and_independent_removal(self):
         for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "TURNBELL_INBOX"):
             self.env.pop(key)

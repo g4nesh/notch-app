@@ -41,50 +41,39 @@ func drawIcon(pixels: Int) -> CGImage {
     context.setFillColor(rgb(0x29292C))
     context.fillPath()
     context.restoreGState()
-    fillGradient(context, path: tile, colors: [rgb(0x484647), rgb(0x29282C), rgb(0x141418)],
-                 from: CGPoint(x: 230, y: 85), to: CGPoint(x: 720, y: 923))
+    fillGradient(context, path: tile, colors: [rgb(0x8EBAAF), rgb(0x517587), rgb(0x233446)],
+                 from: CGPoint(x: 165, y: 95), to: CGPoint(x: 754, y: 952))
+    context.saveGState()
+    context.addPath(tile)
+    context.clip()
+    // A softly lit desktop horizon behind the camera cutout.
+    for (index, tone) in [0x617C84, 0x3B5363, 0x293C50].enumerated() {
+        let offset = CGFloat(index * 75)
+        let ridge = CGMutablePath()
+        ridge.move(to: CGPoint(x: 50, y: 650 + offset))
+        ridge.addCurve(to: CGPoint(x: 950, y: 405 + offset),
+                       control1: CGPoint(x: 385, y: 740 + offset),
+                       control2: CGPoint(x: 540, y: 280 + offset))
+        ridge.addLine(to: CGPoint(x: 960, y: 960))
+        ridge.addLine(to: CGPoint(x: 50, y: 960))
+        ridge.closeSubpath()
+        fillGradient(context, path: ridge, colors: [rgb(tone), rgb(0x182C40)],
+                     from: CGPoint(x: 540, y: 360 + offset), to: CGPoint(x: 620, y: 990))
+    }
+    context.restoreGState()
 
-    // A recessed camera cutout anchors the mark to the top edge.
     let camera = CGMutablePath()
-    camera.move(to: CGPoint(x: 355, y: 84))
-    camera.addCurve(to: CGPoint(x: 395, y: 125), control1: CGPoint(x: 375, y: 84), control2: CGPoint(x: 364, y: 125))
-    camera.addLine(to: CGPoint(x: 629, y: 125))
-    camera.addCurve(to: CGPoint(x: 669, y: 84), control1: CGPoint(x: 660, y: 125), control2: CGPoint(x: 649, y: 84))
+    camera.move(to: CGPoint(x: 292, y: 84))
+    camera.addQuadCurve(to: CGPoint(x: 318, y: 112), control: CGPoint(x: 318, y: 84))
+    camera.addLine(to: CGPoint(x: 318, y: 194))
+    camera.addQuadCurve(to: CGPoint(x: 370, y: 246), control: CGPoint(x: 318, y: 246))
+    camera.addLine(to: CGPoint(x: 654, y: 246))
+    camera.addQuadCurve(to: CGPoint(x: 706, y: 194), control: CGPoint(x: 706, y: 246))
+    camera.addLine(to: CGPoint(x: 706, y: 112))
+    camera.addQuadCurve(to: CGPoint(x: 732, y: 84), control: CGPoint(x: 706, y: 84))
     camera.closeSubpath()
-    context.addPath(camera)
-    context.setFillColor(rgb(0x151519))
-    context.fillPath()
-
-    // The two strokes are a split bell, open on its left like a turning page.
-    let bell = CGMutablePath()
-    bell.move(to: CGPoint(x: 343, y: 556))
-    bell.addCurve(to: CGPoint(x: 413, y: 342), control1: CGPoint(x: 352, y: 457), control2: CGPoint(x: 355, y: 391))
-    bell.addCurve(to: CGPoint(x: 512, y: 305), control1: CGPoint(x: 439, y: 320), control2: CGPoint(x: 473, y: 305))
-    bell.addCurve(to: CGPoint(x: 685, y: 481), control1: CGPoint(x: 611, y: 305), control2: CGPoint(x: 677, y: 380))
-    bell.addCurve(to: CGPoint(x: 742, y: 628), control1: CGPoint(x: 689, y: 550), control2: CGPoint(x: 707, y: 594))
-    bell.addQuadCurve(to: CGPoint(x: 718, y: 677), control: CGPoint(x: 772, y: 662))
-    bell.addLine(to: CGPoint(x: 301, y: 677))
-    bell.addQuadCurve(to: CGPoint(x: 287, y: 617), control: CGPoint(x: 243, y: 677))
-    bell.addLine(to: CGPoint(x: 434, y: 539))
-    bell.addQuadCurve(to: CGPoint(x: 452, y: 565), control: CGPoint(x: 462, y: 529))
-    bell.addLine(to: CGPoint(x: 411, y: 613))
-    bell.addLine(to: CGPoint(x: 640, y: 613))
-    bell.addCurve(to: CGPoint(x: 614, y: 484), control1: CGPoint(x: 623, y: 573), control2: CGPoint(x: 616, y: 529))
-    bell.addCurve(to: CGPoint(x: 512, y: 377), control1: CGPoint(x: 610, y: 422), control2: CGPoint(x: 567, y: 377))
-    bell.addCurve(to: CGPoint(x: 411, y: 489), control1: CGPoint(x: 458, y: 377), control2: CGPoint(x: 422, y: 420))
-    bell.addQuadCurve(to: CGPoint(x: 394, y: 518), control: CGPoint(x: 410, y: 506))
-    bell.closeSubpath()
-    fillGradient(context, path: bell, colors: [rgb(0xFFEBAB), rgb(0xFFCA79), rgb(0xEC995D)],
-                 from: CGPoint(x: 360, y: 339), to: CGPoint(x: 673, y: 712))
-
-    let clapper = CGMutablePath()
-    clapper.move(to: CGPoint(x: 451, y: 708))
-    clapper.addLine(to: CGPoint(x: 573, y: 708))
-    clapper.addCurve(to: CGPoint(x: 512, y: 756), control1: CGPoint(x: 570, y: 735), control2: CGPoint(x: 544, y: 756))
-    clapper.addCurve(to: CGPoint(x: 451, y: 708), control1: CGPoint(x: 480, y: 756), control2: CGPoint(x: 454, y: 735))
-    clapper.closeSubpath()
-    fillGradient(context, path: clapper, colors: [rgb(0xFFCE82), rgb(0xED9F62)],
-                 from: CGPoint(x: 510, y: 709), to: CGPoint(x: 520, y: 754))
+    fillGradient(context, path: camera, colors: [rgb(0x0B1218), rgb(0x101B21)],
+                 from: CGPoint(x: 512, y: 84), to: CGPoint(x: 512, y: 246))
     return context.makeImage()!
 }
 
