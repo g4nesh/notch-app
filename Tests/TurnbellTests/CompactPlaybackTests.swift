@@ -6,7 +6,7 @@ import Testing
 @Test func compactMediaFitsOutsideTheCameraAndInsideTheOutline() {
     let camera: CGFloat = 185
     for h: CGFloat in [28, 32, 38] {
-        let metrics = CompactPlaybackMetrics(height: h)
+        let metrics = CompactNotchMetrics(height: h)
         let frame = CGRect(x: 0, y: 0, width: metrics.width(camera: camera), height: h)
         let outline = NotchOutline(attached: true, expanded: false).path(in: frame).cgPath
         let leftCenter = CGPoint(x: metrics.wing / 2 + 2, y: h / 2)
@@ -15,11 +15,11 @@ import Testing
             for x in [center.x - metrics.mark / 2, center.x + metrics.mark / 2] {
                 for y in [center.y - metrics.mark / 2, center.y + metrics.mark / 2] {
                     #expect(outline.contains(CGPoint(x: x, y: y)))
-                    #expect(metrics.isWing(x, in: frame))
+                    #expect(metrics.isSoundWing(x, in: frame))
                 }
             }
         }
-        #expect(!metrics.isWing(frame.midX, in: frame))
+        #expect(!metrics.isSoundWing(frame.midX, in: frame))
         #expect(frame.width - metrics.wing * 2 == camera)
     }
 }

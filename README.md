@@ -1,6 +1,6 @@
 # Personal MacBook notch
 
-While music plays, the closed notch shows the player’s icon on the left and four animated bars on the right. Hover over the camera cutout to see your local Codex and Claude Code sessions. Click a finish reminder or a recent turn to read the result. Type a follow-up and press **⌘Return** to continue that same conversation inside the notch.
+A running Codex or Claude Code turn shows its provider mark beside the camera, even with the notch closed. Hover over the mark to see the active sessions. While music plays, the closed notch shows the player’s icon on the left and four animated bars on the right. Hover over the camera cutout to see your local Codex and Claude Code sessions. Click a finish reminder or a recent turn to read the result. Type a follow-up and press **⌘Return** to continue that same conversation inside the notch.
 
 <img src="docs/compact-playback.gif" alt="Spotify’s icon beside the camera and four animated playback bars on the opposite side" width="560">
 

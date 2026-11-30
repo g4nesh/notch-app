@@ -8,6 +8,7 @@ struct NotchSurface: View {
     let page: NotchPage
     let fullHeight: Bool
     let activities: [ActivitySession]
+    let activeProviders: [AgentSource]
     let history: [CompletionEvent]
     let select: (NotchPage) -> Void
     let toggleHeight: () -> Void
@@ -51,23 +52,34 @@ struct NotchSurface: View {
     }
 
     private var handle: some View {
-        ZStack {
-            Button(action: open) {
-                ZStack {
-                    Color.clear
-                    if !layout.attached && compactPlayback?.playing != true {
-                        Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
+        let metrics = layout.compact
+        let playing = compactPlayback?.playing == true
+        let wingHeight: CGFloat = layout.attached ? layout.headerHeight : 28
+        let names = activeProviders.map(\.displayName).joined(separator: " and ")
+        return Button(action: open) {
+            ZStack(alignment: .leading) {
+                Color.clear
+                if active {
+                    HStack(spacing: CompactNotchMetrics.agentSpacing) {
+                        ForEach(activeProviders, id: \.self) { source in
+                            CompactAgentMark(source: source, size: metrics.agentMark)
+                        }
                     }
+                    .padding(.leading, layout.attached ? 4 : 0)
+                    .frame(width: metrics.agentWidth)
+                    .accessibilityHidden(true)
+                } else if !layout.attached && !playing {
+                    Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
+                        .frame(maxWidth: .infinity)
                 }
-                .frame(width: layout.attached ? layout.cameraWidth : 58)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(active ? "Open \(activities.count) running agent sessions" : "Open agent activity")
-
+            .frame(width: layout.frame.width, height: layout.frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(active ? "Open Activity, \(names) running, \(activities.count) active" : "Open agent activity")
+        .overlay {
             if let compactPlayback {
-                let wingHeight: CGFloat = layout.attached ? layout.headerHeight : 28
-                let metrics = CompactPlaybackMetrics(height: wingHeight)
                 HStack(spacing: 0) {
                     Button(action: openSound) {
                         PlayerMark(player: compactPlayback.player, size: metrics.mark, app: compactPlayback.app)
@@ -76,7 +88,7 @@ struct NotchSurface: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
-                    Spacer(minLength: 0)
+                    Color.clear.frame(width: layout.cameraWidth).allowsHitTesting(false)
                     Button(action: openSound) {
                         PlaybackBars(playing: compactPlayback.playing)
                             .frame(width: 16, height: 16)
@@ -86,12 +98,13 @@ struct NotchSurface: View {
                     }
                     .accessibilityLabel("Open sound controls")
                 }
-                .frame(width: metrics.width(camera: layout.cameraWidth), height: wingHeight)
+                .fixedSize()
+                .offset(x: metrics.agentWidth / 2)
                 .buttonStyle(.plain)
-                .opacity(compactPlayback.playing ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.075), value: compactPlayback.playing)
-                .allowsHitTesting(compactPlayback.playing)
-                .accessibilityHidden(!compactPlayback.playing)
+                .opacity(playing ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.075), value: playing)
+                .allowsHitTesting(playing)
+                .accessibilityHidden(!playing)
             }
         }
     }

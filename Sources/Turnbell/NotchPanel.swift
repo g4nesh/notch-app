@@ -48,19 +48,23 @@ struct NotchLayout {
     let cameraWidth: CGFloat
     let headerHeight: CGFloat
     let attached: Bool
+    let compact: CompactNotchMetrics
 
     init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int,
-         hasPlayback: Bool = false, hoverPreview: Bool = false) {
+         hasPlayback: Bool = false, activeProviders: Int = 0, hoverPreview: Bool = false) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
         headerHeight = max(29, camera?.height ?? 0)
+        compact = CompactNotchMetrics(height: camera?.height ?? 28, activeProviders: activeProviders)
+        var center = camera?.midX ?? screen.frame.midX
         let width, height: CGFloat
         switch content {
         case .idle:
-            height = camera?.height ?? (hasPlayback ? 28 : 13)
-            let metrics = CompactPlaybackMetrics(height: height)
-            width = hasPlayback ? metrics.width(camera: cameraWidth) : (camera?.width ?? 58)
+            let hasIndicators = hasPlayback || activeProviders > 0
+            height = camera?.height ?? (hasIndicators ? 28 : 13)
+            width = hasIndicators ? compact.width(camera: cameraWidth, hasPlayback: hasPlayback) : (camera?.width ?? 58)
+            if attached { center -= compact.agentWidth / 2 }
         case .completion(let event):
             width = max(310, cameraWidth + 211)
             height = headerHeight + (event.summary?.isEmpty == false ? 62 : 43)
@@ -96,7 +100,7 @@ struct NotchLayout {
         }
         let w = min(screen.frame.width, width)
         let top = camera == nil ? screen.visibleFrame.maxY - 4 : screen.frame.maxY
-        frame = CGRect(x: round((camera?.midX ?? screen.frame.midX) - w / 2),
+        frame = CGRect(x: round(center - w / 2),
                        y: top - height, width: w, height: height)
     }
 }
@@ -243,8 +247,11 @@ struct NotchResize {
     let began: TimeInterval
     let opening: Bool
     var playbackOnly = false
+    var fromCenterX: CGFloat = 0
+    var centerVelocity: CGFloat = 0
+    var targetCenterX: CGFloat = 0
 
-    func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, finished: Bool) {
+    func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, centerX: CGFloat, centerVelocity: CGFloat, finished: Bool) {
         let elapsed = max(0, time - began)
         let width = abs(target.width - from.width), height = abs(target.height - from.height)
         let travel = min(1, max(width, height) / 220)
@@ -280,7 +287,9 @@ struct NotchResize {
         }
         let x = axis(from.width, velocity.width, target.width, leads: opening && height > 0)
         let y = axis(from.height, velocity.height, target.height, leads: !opening && width > 0)
-        return (CGSize(width: x.position, height: y.position), CGSize(width: x.speed, height: y.speed), x.done && y.done)
+        let center = axis(fromCenterX, centerVelocity, targetCenterX, leads: opening && height > 0)
+        return (CGSize(width: x.position, height: y.position), CGSize(width: x.speed, height: y.speed),
+                center.position, center.speed, x.done && y.done && center.done)
     }
 }
 
@@ -315,6 +324,7 @@ final class NotchPanelController: NSObject {
     private var hover = NotchHover()
     private var history: [CompletionEvent] = []
     private var activities: [ActivitySession] = []
+    private var activeProviders: [AgentSource] = []
     private var hoverTimer: Timer?
     private var previousPointer: CGPoint?
     private var displays: [NSScreen] = []
@@ -383,7 +393,7 @@ final class NotchPanelController: NSObject {
         }
         guard compactPlayback != playback else { return }
         compactPlayback = playback
-        if case .idle = content, isHoverEnabled { refresh(playbackChanged: true) }
+        if case .idle = content, isHoverEnabled { refresh(compactChanged: true) }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -472,7 +482,10 @@ final class NotchPanelController: NSObject {
         conversations.update(active: sessions)
         guard activities != sessions else { return }
         activities = sessions
-        if isHoverEnabled { refresh() }
+        let providers = AgentSource.allCases.filter { source in sessions.contains { $0.source == source } }
+        let marksChanged = providers != activeProviders
+        activeProviders = providers
+        if isHoverEnabled { refresh(compactChanged: marksChanged) }
     }
 
     func hide() {
@@ -544,8 +557,8 @@ final class NotchPanelController: NSObject {
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
-            let wing = CompactPlaybackMetrics(height: targetFrame.height)
-            let overSound = playbackActive && wing.isWing(point.x, in: targetFrame)
+            let wing = CompactNotchMetrics(height: targetFrame.height, activeProviders: activeProviders.count)
+            let overSound = playbackActive && wing.isSoundWing(point.x, in: targetFrame)
             page = overSound ? .sound : .activity
             onShowActivity(false)
         case .close: onDismiss()
@@ -585,7 +598,7 @@ final class NotchPanelController: NSObject {
         refresh()
     }
 
-    private func refresh(playbackChanged: Bool = false, placeImmediately: Bool = false) {
+    private func refresh(compactChanged: Bool = false, placeImmediately: Bool = false) {
         guard isHoverEnabled, !suspended else { return }
         guard let chosen = screen(at: NSEvent.mouseLocation) else {
             cancelResize()
@@ -595,9 +608,10 @@ final class NotchPanelController: NSObject {
             return
         }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
-                                 recent: history.count, hasPlayback: playbackActive, hoverPreview: !fullHeight)
+                                 recent: history.count, hasPlayback: playbackActive, activeProviders: activeProviders.count,
+                                 hoverPreview: !fullHeight)
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
-            activities: activities, history: history, select: { [weak self] in self?.select($0) },
+            activities: activities, activeProviders: activeProviders, history: history, select: { [weak self] in self?.select($0) },
             toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
             open: { [weak self] in self?.onShowActivity(true) }, settings: onSettings,
             openShelf: { [weak self] in
@@ -608,7 +622,7 @@ final class NotchPanelController: NSObject {
             backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations,
             media: media, audio: audio, openSound: { [weak self] in self?.openSound() }, compactPlayback: compactPlayback)
         panel.acceptsKeyboard = content.expanded && fullHeight
-        let anchored = abs(targetFrame.midX - layout.frame.midX) < 1 &&
+        let anchored = panel.screen == chosen &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
         let animated = !placeImmediately && panel.isVisible && anchored &&
                        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -642,10 +656,11 @@ final class NotchPanelController: NSObject {
             targetFrame = layout.frame
             let opening = layout.frame.height > size.height ||
                 (layout.frame.height == size.height && layout.frame.width > size.width)
-            // A playback change may interrupt a full-height hover animation.
-            let wingResize = playbackChanged && abs(size.height - layout.frame.height) <= 16
+            let wingResize = compactChanged && !content.expanded && !content.isReminder && abs(size.height - layout.frame.height) <= 16
             resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: layout.frame.size,
-                                 began: now, opening: opening, playbackOnly: wingResize)
+                                 began: now, opening: opening, playbackOnly: wingResize,
+                                 fromCenterX: current?.centerX ?? panel.frame.midX,
+                                 centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX)
             scheduleFrames(on: chosen)
         }
         container?.updateMask()
@@ -677,7 +692,7 @@ final class NotchPanelController: NSObject {
             returnKeyboardIfCollapsed()
         } else {
             let size = tick.size
-            panel.setFrame(CGRect(x: targetFrame.midX - size.width / 2, y: targetFrame.maxY - size.height,
+            panel.setFrame(CGRect(x: tick.centerX - size.width / 2, y: targetFrame.maxY - size.height,
                                   width: size.width, height: size.height), display: true)
         }
     }

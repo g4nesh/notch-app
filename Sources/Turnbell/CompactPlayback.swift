@@ -8,21 +8,30 @@ struct CompactPlayback: Equatable {
     var app: AppAudioSource? = nil
 }
 
-/// The space between the two wings is reserved for the physical camera.
-struct CompactPlaybackMetrics {
+/// Provider marks sit to the left of the player. The camera and waveform keep their positions.
+struct CompactNotchMetrics {
     let mark: CGFloat
     let wing: CGFloat
+    let agentMark: CGFloat
+    let agentWidth: CGFloat
+    static let agentSpacing: CGFloat = 5
 
-    init(height: CGFloat) {
+    init(height: CGFloat, activeProviders: Int = 0) {
         mark = min(26, max(14, height - 12))
         // Ten points of breathing room in the black body, plus its six-point outer shoulder.
         wing = mark + 10 + 6
+        agentMark = min(18, mark)
+        agentWidth = activeProviders == 0 ? 0 :
+            16 + CGFloat(activeProviders) * agentMark + CGFloat(activeProviders - 1) * Self.agentSpacing
     }
 
-    func width(camera: CGFloat) -> CGFloat { camera + 2 * wing }
+    func width(camera: CGFloat, hasPlayback: Bool = true) -> CGFloat {
+        camera + agentWidth + (hasPlayback ? 2 * wing : 0)
+    }
 
-    func isWing(_ x: CGFloat, in frame: CGRect) -> Bool {
-        x < frame.minX + wing || x > frame.maxX - wing
+    func isSoundWing(_ x: CGFloat, in frame: CGRect) -> Bool {
+        let playerStart = frame.minX + agentWidth
+        return (x >= playerStart && x < playerStart + wing) || x > frame.maxX - wing
     }
 }
 
