@@ -92,10 +92,14 @@ function run(args) {
         return apps;
     }
     function location(app) { return app.bundleURL.URLByResolvingSymlinksInPath.path.js; }
+    function waitForChange() {
+        // AppKit refreshes NSRunningApplication status on the main run loop.
+        $.NSRunLoop.mainRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
+    }
     if (action === 'opened') {
         for (let i = 0; i < 80; i++) {
             if (instances().some(app => location(app) === target && app.finishedLaunching)) return;
-            delay(0.1);
+            waitForChange();
         }
         throw Error('The installed copy did not finish launching.');
     }
@@ -105,7 +109,7 @@ function run(args) {
     }
     if (action === 'check') return;
     for (const app of running) app.terminate;
-    for (let i = 0; i < 80 && running.some(app => !app.terminated); i++) delay(0.1);
+    for (let i = 0; i < 80 && running.some(app => !app.terminated); i++) waitForChange();
     if (running.some(app => !app.terminated)) throw Error('Quit Notch from the menu bar, then run the installer again.');
     return running.length ? 'yes' : 'no';
 }
