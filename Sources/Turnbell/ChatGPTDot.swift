@@ -1,7 +1,7 @@
 import AppKit
 
 enum ChatGPTDot {
-    static let displayName = "Squire"
+    static let displayName = "My Dot"
     static let bundleID = "com.openai.codex"
     static let homeURL = URL(string: "codex://dots")!
     static let preferenceKey = "squireDotURL"

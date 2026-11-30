@@ -462,7 +462,7 @@ private struct PanelCard: ViewModifier {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("ChatGPT Dots").fontWeight(.semibold)
-            Text("Paste Squire’s link to open that Dot directly. An empty field opens Dots home.")
+            Text("Paste a ChatGPT Dot link to open it from the notch. Leave this empty to open Dots home.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 TextField("ChatGPT Dot link", text: $draft).onSubmit(save)

@@ -33,7 +33,6 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     private var enabled: Bool { !defaults.bool(forKey: "notchDisabled") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
         configureAppMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
@@ -175,8 +174,6 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         openNotch()
         return false
     }
-
-    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { controls() }
 
     private func received(_ result: ImportResult, initial: Bool) {
         history = result.history
@@ -408,6 +405,8 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
 enum TurnbellApp {
     @MainActor static func main() {
         let application = NSApplication.shared
+        // Match the bundle's LSUIElement policy when running the SwiftPM executable directly.
+        application.setActivationPolicy(.accessory)
         let delegate = TurnbellDelegate()
         application.delegate = delegate
         withExtendedLifetime(delegate) { application.run() }
