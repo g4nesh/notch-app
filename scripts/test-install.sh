@@ -1,18 +1,19 @@
 #!/bin/bash
-# Offline on macOS. Network, application launches and real install locations are isolated.
+# Offline on macOS. Install locations are temporary and the GUI fixture has its own bundle ID.
 set -eu
 set -o pipefail
 test_script="$(cd "$(dirname "$0")" && pwd)/test-install.sh"
 source "${test_script%/*}/install.sh"
 
+download() {
+    case "$1" in
+        "https://api.github.com/repos/$repo/releases/latest") /bin/cp "$test_dir/release.json" "$2" ;;
+        "https://github.com/$repo/releases/download/$tag/$asset") /bin/cp "$test_dir/release.zip" "$2" ;;
+        *) fail "Unexpected URL: $1" ;;
+    esac
+}
+
 if [[ "${1:-}" == --run ]]; then
-    download() {
-        case "$1" in
-            "https://api.github.com/repos/$repo/releases/latest") /bin/cp "$test_dir/release.json" "$2" ;;
-            "https://github.com/$repo/releases/download/$tag/$asset") /bin/cp "$test_dir/release.zip" "$2" ;;
-            *) fail "Unexpected URL: $1" ;;
-        esac
-    }
     app_process() {
         if [[ -n "${foreign_instance:-}" ]]; then fail "Another copy is running"; fi
         if [[ "$1" == stop ]]; then echo yes; fi
@@ -134,4 +135,71 @@ fail_open_build=16 reject 'Rolling back'
 /bin/mkdir -p "$system_copy"
 reject 'Another item'
 [[ -d "$system_copy" && ! -e "$system_copy/Contents" ]]
+native_upgrade() (
+    if ! /bin/launchctl print "gui/$(/usr/bin/id -u)" >/dev/null 2>&1; then
+        echo 'Skipping native process check (no macOS GUI login session).'
+        return
+    fi
+    local bundle_id="org.notchapp.install-test.$(/usr/bin/uuidgen)"
+    local apps="$test_dir/GUI Applications" pid_file="$test_dir/GUI Applications/fixture.pid"
+    local installed="$apps/Notch.app" first_pid second_pid
+    make_release 1.0.0 1
+    /usr/bin/plutil -insert LSUIElement -bool YES "$fixture/Contents/Info.plist"
+    /usr/bin/clang -fobjc-arc -fblocks -fmodules -fmodules-cache-path="$test_dir/modules" \
+        -framework AppKit -x objective-c -o "$fixture/Contents/MacOS/Notch" - <<'OBJC'
+#import <AppKit/AppKit.h>
+#import <unistd.h>
+
+@interface Delegate : NSObject <NSApplicationDelegate>
+@end
+@implementation Delegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    // Give the installer time to observe the instance before its delayed exit.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+        [app replyToApplicationShouldTerminate:YES];
+    });
+    return NSTerminateLater;
+}
+@end
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        __attribute__((objc_precise_lifetime)) Delegate *delegate = [Delegate new];
+        app.delegate = delegate;
+        NSURL *parent = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
+        NSString *pid = [NSString stringWithFormat:@"%d", getpid()];
+        if (![pid writeToURL:[parent URLByAppendingPathComponent:@"fixture.pid"]
+                  atomically:YES encoding:NSUTF8StringEncoding error:nil]) return 1;
+        // Bound the fixture lifetime even if the test is interrupted.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC),
+                       dispatch_get_main_queue(), ^{ [app terminate:nil]; });
+        [app run];
+    }
+    return 0;
+}
+OBJC
+    /usr/bin/codesign --force --sign - "$fixture" >/dev/null 2>&1
+    pack 1.0.0
+    local system="$test_dir/Absent GUI Applications" os arch
+    os=$(/usr/bin/sw_vers -productVersion)
+    arch=$(/usr/bin/uname -m)
+    # Use the production launch and stop checks on both sides of a real bundle exchange.
+    install_release "$system" "$apps" "$os" "$arch"
+    first_pid=$(/bin/cat "$pid_file")
+    /bin/kill -0 "$first_pid"
+
+    /usr/bin/plutil -replace CFBundleShortVersionString -string 1.0.1 "$fixture/Contents/Info.plist"
+    /usr/bin/plutil -replace CFBundleVersion -string 2 "$fixture/Contents/Info.plist"
+    /usr/bin/codesign --force --sign - "$fixture" >/dev/null 2>&1
+    pack 1.0.1
+    install_release "$system" "$apps" "$os" "$arch"
+    second_pid=$(/bin/cat "$pid_file")
+    current "$installed" 2
+    [[ "$first_pid" != "$second_pid" ]]
+    /bin/kill -0 "$second_pid"
+    [[ "$(app_process stop "$installed")" == yes && "$(app_process stop "$installed")" == no ]]
+    echo 'Verified a live accessory app quit, upgraded, and relaunched.'
+)
+
+native_upgrade
 echo 'Installer checks passed.'
