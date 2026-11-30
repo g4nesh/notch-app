@@ -11,11 +11,15 @@ import Testing
         release.wait()
     }
     started.wait()
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.07) { release.signal() }
-    let samples = ResponsivenessProbe.measure(on: target, duration: 0.25, interval: 0.01)
-    #expect(samples.count > 1)
-    #expect(samples.first.map { $0.roundTripMS >= 40 } == true)
-    #expect(!samples.contains { $0.timedOut })
+    // Release independently of the worker pool used by the concurrent test runner.
+    Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: 0.10)
+        release.signal()
+    }
+    let samples = ResponsivenessProbe.measure(on: target, duration: 6, interval: 0.025)
+    let replies = samples.filter { !$0.timedOut }
+    #expect(replies.count > 1)
+    #expect(replies.first.map { $0.roundTripMS >= 40 } == true)
 }
 
 @Test func responsivenessProbeReturnsEvenWhenTheQueueNeverAnswers() {

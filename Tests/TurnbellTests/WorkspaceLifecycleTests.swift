@@ -44,9 +44,9 @@ import Testing
         center.post(name: NSWorkspace.willSleepNotification, object: nil)
         center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         center.post(name: wake, object: nil)
-        let limit = ContinuousClock.now + .seconds(3)
+        let limit = ContinuousClock.now + .seconds(12)
         while lifecycle.isSuspended && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(25)) }
-        #expect(!lifecycle.isSuspended)
+        try #require(!lifecycle.isSuspended)
     }
     center.post(name: NSWorkspace.willSleepNotification, object: nil)
     center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)

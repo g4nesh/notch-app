@@ -13,7 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test Swift code
-        run: swift test
+        # Native panel tests share AppKit's main run loop and WindowServer.
+        run: swift test --no-parallel
       - name: Build universal app
         run: ./scripts/build-app.sh --universal
       - name: Exercise packaged integration helper
