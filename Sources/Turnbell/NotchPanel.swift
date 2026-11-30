@@ -193,6 +193,7 @@ private extension NotchSurface {
 
 private struct NotchCanvas: View {
     @ObservedObject var scene: NotchScene
+    let theme: NotchTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -207,6 +208,7 @@ private struct NotchCanvas: View {
                 .transition(reduceMotion ? .identity : surface.contentTransition)
                 .frame(width: area.size.width, height: area.size.height, alignment: .top)
         }
+        .notchTheme(theme)
     }
 }
 
@@ -329,6 +331,7 @@ private final class NotchHost: NSHostingView<NotchCanvas> {
 @MainActor
 final class NotchPanelController: NSObject {
     private let panel: NotchWindow
+    private let theme: NotchTheme
     private var scene: NotchScene?
     private var container: NotchContainer?
     private var resize: NotchResize?
@@ -376,8 +379,10 @@ final class NotchPanelController: NSObject {
     init(onDismiss: @escaping () -> Void, onShowActivity: @escaping (Bool) -> Void,
          onSettings: @escaping () -> Void, conversations: NotchConversationModel? = nil,
          media: MediaController? = nil, audio: SystemAudio? = nil,
-         availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens }) {
+         availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens },
+         theme: NotchTheme? = nil) {
         self.availableScreens = availableScreens
+        self.theme = theme ?? .shared
         self.conversations = conversations ?? NotchConversationModel()
         self.media = media ?? .shared
         self.audio = audio ?? .shared
@@ -671,7 +676,7 @@ final class NotchPanelController: NSObject {
         } else {
             let state = NotchScene(surface)
             scene = state
-            let host = NotchHost(rootView: NotchCanvas(scene: state))
+            let host = NotchHost(rootView: NotchCanvas(scene: state, theme: theme))
             host.sizingOptions = []
             let container = NotchContainer(host: host)
             self.container = container

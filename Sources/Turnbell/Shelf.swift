@@ -73,9 +73,9 @@ enum ShelfLayout {
 }
 
 struct FileShelfView: View {
+    @Environment(\.notchAccent) private var accent
     @ObservedObject private var shelf = FileShelf.shared
     @State private var targeted = false
-    private let accent = Color.notchBlue
     var countChanged: () -> Void = {}
 
     var body: some View {
@@ -204,6 +204,7 @@ struct BatteryReading: Equatable {
 }
 
 struct PowerIndicator: View {
+    @Environment(\.notchAccent) private var accent
     @State private var power: BatteryReading?
 
     var body: some View {
@@ -216,7 +217,7 @@ struct PowerIndicator: View {
                     Text("\(power.percent)%").monospacedDigit()
                 }
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(power.pluggedIn ? Color.notchBlue : .secondary)
+                .foregroundColor(power.pluggedIn ? accent : .secondary)
                 .fixedSize()
                 .help(power.charging ? "Battery charging" : (power.pluggedIn ? "Connected to power" : "On battery"))
                 .accessibilityLabel("Battery \(power.percent) percent")

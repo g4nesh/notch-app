@@ -4,19 +4,19 @@ See when Codex or Claude Code is working without switching windows. A small prov
 
 ## Install
 
-Download **Notch-macOS.zip** from the [latest release](https://github.com/g4nesh/notch-app/releases/latest), unzip it, and move **Notch.app** to Applications. The universal build supports macOS 13 or later on Apple silicon and Intel. It is ad hoc signed. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
-
-To build locally with Swift 6 or later, run this from the repository root.
+On macOS 13 or later (Apple silicon or Intel), paste this command into Terminal to install and open the latest release. Run it again to update. It checks GitHub’s SHA-256 checksum and the app signature before replacing an existing copy.
 
 ```sh
-./scripts/build-app.sh
+curl -fsSL https://raw.githubusercontent.com/g4nesh/notch-app/main/scripts/install.sh | /bin/bash
 ```
 
-Move `dist/Notch.app` to Applications and open it. It runs in the menu bar without a Dock icon. Use `--universal` to build for both architectures.
+To install manually, unzip the [latest macOS download](https://github.com/g4nesh/notch-app/releases/latest/download/Notch-macOS.zip), move **Notch.app** to Applications, and open it. It runs in the menu bar without a Dock icon. If macOS blocks this ad hoc signed build, open **System Settings → Privacy & Security** and choose **Open Anyway** after attempting to launch it. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+
+To build from source with Swift 6 or later, run `./scripts/build-app.sh` from the repository root and open `dist/Notch.app`. Pass `--universal` to build for both architectures.
 
 ## Use the notch
 
-Hover over the camera or click the menu-bar icon to open the panel. Move the pointer away to close it. On a display without a camera cutout, hover over the handle at the top center. Right-click the menu-bar icon for **Settings & diagnostics**, **Open at Login**, and reminder controls.
+Hover over the camera or click the menu-bar icon to open the panel. Move the pointer away to close it. On a display without a camera cutout, hover over the handle at the top center. Right-click the menu-bar icon for **Settings & diagnostics**, **Open at Login**, and reminder controls. In **Settings & diagnostics → Appearance**, choose an accent preset or a custom color, toggle playback animation independently, or use **Reset** to restore the defaults.
 
 | Tab | What you can do |
 | --- | --- |

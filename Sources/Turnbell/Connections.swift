@@ -5,6 +5,11 @@ import SwiftUI
 final class ConnectionsController {
     private var window: NSWindow?
     private let model = ConnectionsModel()
+    private let theme: NotchTheme
+
+    init(theme: NotchTheme? = nil) {
+        self.theme = theme ?? .shared
+    }
 
     var onCodexConnection: ((Bool) -> Void)? {
         didSet { model.onCodexConnection = onCodexConnection }
@@ -18,7 +23,7 @@ final class ConnectionsController {
     func show(preview: @escaping (AgentSource) -> Void) {
         model.preview = preview
         if window == nil {
-            let controller = NSHostingController(rootView: ConnectionsView(model: model))
+            let controller = NSHostingController(rootView: ConnectionsView(model: model, theme: theme).notchTheme(theme))
             let panel = NSWindow(contentViewController: controller)
             panel.title = "Activity settings"
             panel.titleVisibility = .hidden
@@ -246,13 +251,13 @@ private final class ConnectionsModel: ObservableObject {
         checkStatus = message
     }
 
-    func state(_ source: AgentSource) -> (String, Color) {
+    func state(_ source: AgentSource, accent: Color) -> (String, Color) {
         if source == .codex {
             if !codexEnabled { return ("Disconnected", .secondary) }
-            if codexAvailable == true { return ("Reading local sessions", .notchBlue) }
+            if codexAvailable == true { return ("Reading local sessions", accent) }
             if codexAvailable == nil { return ("Looking for local sessions…", .secondary) }
             if let trust, trust.unapproved.isEmpty, trust.disabled.isEmpty, trust.undiscovered.isEmpty,
-               inspections[source]?.isComplete == true { return ("Receiving hooks", .notchBlue) }
+               inspections[source]?.isComplete == true { return ("Receiving hooks", accent) }
             return ("Waiting for local sessions", .secondary)
         }
         guard let scan = inspections[source] else {
@@ -260,7 +265,7 @@ private final class ConnectionsModel: ObservableObject {
         }
         guard scan.hasHooks else { return ("Disconnected", .secondary) }
         guard scan.isComplete else { return ("Setup incomplete", .orange) }
-        return ("Hooks installed", .notchBlue)
+        return ("Hooks installed", accent)
     }
 
     func detail(_ source: AgentSource) -> String? {
@@ -280,9 +285,10 @@ private final class ConnectionsModel: ObservableObject {
 @MainActor
 private struct ConnectionsView: View {
     @ObservedObject var model: ConnectionsModel
+    @ObservedObject var theme: NotchTheme
     @ObservedObject private var calendar = CalendarIntegration.shared
     @ObservedObject private var notices = DesktopApps.notices
-    private let accent = Color.notchBlue
+    private var accent: Color { theme.accentColor }
     private let muted = Color(white: 0.65)
 
     var body: some View {
@@ -302,6 +308,14 @@ private struct ConnectionsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
+                    HStack {
+                        sectionTitle("Appearance")
+                        Spacer()
+                        Button("Reset", action: theme.reset)
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(theme.isDefault ? muted : accent)
+                            .disabled(theme.isDefault).accessibilityLabel("Reset appearance")
+                    }
+                    AppearanceSettings(theme: theme)
                     sectionTitle("Apps")
                     VStack(alignment: .leading, spacing: 12) {
                         ChromeYouTubeSettings()
@@ -405,15 +419,15 @@ private struct ConnectionsView: View {
 
     private func providerRow(_ source: AgentSource) -> some View {
         let scan = model.inspections[source]
-        let state = model.state(source)
+        let state = model.state(source, accent: accent)
         let action = scan?.hasHooks == true ? (scan?.isComplete == true ? "Disconnect" : "Repair") : "Connect"
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 11) {
                 Image(systemName: source == .codex ? "terminal" : "sun.max.fill")
                     .font(.system(size: 18, weight: .medium))
                     .frame(width: 35, height: 35)
-                    .foregroundStyle(source == .codex ? accent : .orange)
-                    .background(RoundedRectangle(cornerRadius: 10).fill((source == .codex ? accent : .orange).opacity(0.10)))
+                    .foregroundStyle(source.notchTint)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(source.notchTint.opacity(0.10)))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source == .codex ? "Codex" : "Claude Code").font(.system(size: 15, weight: .semibold))
                     HStack(spacing: 5) {
@@ -443,6 +457,53 @@ private struct ConnectionsView: View {
                 .font(.caption).foregroundStyle(muted)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
+    }
+}
+
+@MainActor private struct AppearanceSettings: View {
+    @ObservedObject var theme: NotchTheme
+    private static let presets = [
+        (name: "Blue", hex: NotchTheme.defaultHex),
+        (name: "Violet", hex: "AA98FF"),
+        (name: "Coral", hex: "FF967F"),
+        (name: "Amber", hex: "F1C166"),
+        (name: "Mint", hex: "78D8B1")
+    ]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Text("Accent color").fontWeight(.medium)
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    ForEach(Self.presets, id: \.hex) { preset in
+                        let swatch = NotchTheme.color(forHex: preset.hex)
+                        let selected = theme.hex == preset.hex
+                        Button { theme.pickerColor = swatch } label: {
+                            ZStack {
+                                Circle().fill(swatch).frame(width: 15, height: 15)
+                                if selected { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                            }.frame(width: 21, height: 21)
+                                .frame(width: 24, height: 26).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help(preset.name)
+                        .accessibilityLabel("\(preset.name) accent")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                Divider().frame(height: 16)
+                ColorPicker("Custom", selection: $theme.pickerColor, supportsOpacity: false)
+                    .fixedSize().accessibilityLabel("Custom accent color")
+            }
+            Divider()
+            HStack(spacing: 8) {
+                PlaybackBars(playing: true).frame(width: 18, height: 18).accessibilityHidden(true)
+                Text("Animate playback bars")
+                Spacer()
+                Toggle("Animate playback bars", isOn: $theme.animatePlayback)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+        }.padding(.horizontal, 14).padding(.vertical, 10).modifier(PanelCard())
     }
 }
 

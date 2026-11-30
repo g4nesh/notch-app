@@ -114,7 +114,7 @@ struct SystemSoundControls: View {
             if let volume = audio.volume {
                 Slider(value: Binding(get: { Double(audio.volume ?? volume) }, set: { audio.setVolume(Float($0)) }), in: 0...1)
                     .frame(minWidth: 60, idealWidth: 80, maxWidth: 100).controlSize(.small)
-                    .tint(Color.notchBlue).accessibilityLabel("Output volume")
+                    .accessibilityLabel("Output volume")
             }
         }
         .frame(height: 32)

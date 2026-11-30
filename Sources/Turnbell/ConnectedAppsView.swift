@@ -69,6 +69,7 @@ enum DesktopReminder {
 }
 
 private struct AppMark: View {
+    @Environment(\.notchAccent) private var accent
     let bundleID: String?
     let fallback: String
     let size: CGFloat
@@ -78,7 +79,7 @@ private struct AppMark: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                     .resizable().interpolation(.high).scaledToFit()
             } else {
-                Image(systemName: fallback).resizable().scaledToFit().foregroundStyle(Color.notchBlue)
+                Image(systemName: fallback).resizable().scaledToFit().foregroundStyle(accent)
             }
         }
         .frame(width: size, height: size)
@@ -87,6 +88,7 @@ private struct AppMark: View {
 }
 
 struct AppReminderView: View {
+    @Environment(\.notchAccent) private var accent
     let reminder: DesktopReminder
     let layout: NotchLayout
     let dismiss: () -> Void
@@ -104,7 +106,7 @@ struct AppReminderView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Color.clear.frame(width: layout.cameraWidth)
                     Image(systemName: reminder.canOpen ? "arrow.up.forward" : "xmark")
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.notchBlue)
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }.frame(height: layout.headerHeight)
                 VStack(alignment: .leading, spacing: 3) {
@@ -120,6 +122,7 @@ struct AppReminderView: View {
 }
 
 @MainActor struct ConnectedAppsView: View {
+    @Environment(\.notchAccent) private var accent
     @ObservedObject private var notices = DesktopApps.notices
     @ObservedObject private var calendar = CalendarIntegration.shared
     let settings: () -> Void
@@ -142,7 +145,7 @@ struct AppReminderView: View {
                     Button("Google Calendar") {
                         if let url = URL(string: "https://calendar.google.com/") { NSWorkspace.shared.open(url) }
                     }
-                }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.notchBlue)
+                }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
                 if let launchError { Text(launchError).font(.caption).foregroundStyle(.secondary) }
                 if let recent = notices.latest {
                     row(.notice(recent))
@@ -153,14 +156,14 @@ struct AppReminderView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if !calendar.enabled {
                         Button("Connect calendar", action: settings)
-                            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.notchBlue)
+                            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(accent)
                     }
                 } else {
                     ForEach(calendar.upcoming) { event in row(.calendar(event)) }
                 }
                 if !notices.enabled || !notices.hasAccess {
                     Button("Connect app notifications", action: settings)
-                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.notchBlue)
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(accent)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

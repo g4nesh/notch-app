@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MediaPanel: View {
+    @Environment(\.notchAccent) private var accent
     @ObservedObject var media: MediaController
     @ObservedObject var audio: SystemAudio
 
@@ -23,9 +24,9 @@ struct MediaPanel: View {
                         .frame(width: 35, height: 35).accessibilityHidden(true)
                 } else {
                     Image(systemName: "music.note")
-                        .font(.system(size: 17, weight: .medium)).foregroundStyle(Color.notchBlue)
+                        .font(.system(size: 17, weight: .medium)).foregroundStyle(accent)
                         .frame(width: 35, height: 35)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.notchBlue.opacity(0.13)))
+                        .background(RoundedRectangle(cornerRadius: 9).fill(accent.opacity(0.13)))
                         .accessibilityHidden(true)
                 }
                 if showingAppAudio {
@@ -35,7 +36,7 @@ struct MediaPanel: View {
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if let app = primaryApp {
                         Button("Open") { open(app) }
-                            .buttonStyle(.plain).foregroundStyle(Color.notchBlue)
+                            .buttonStyle(.plain).foregroundStyle(accent)
                             .font(.system(size: 11, weight: .semibold))
                             .accessibilityLabel("Open \(app.name)")
                     }
@@ -61,7 +62,7 @@ struct MediaPanel: View {
                     if let player = media.running.first ?? media.installed.first {
                         HStack(spacing: 3) {
                             Button(media.running.isEmpty ? "Open \(player.name)" : buttonTitle(player)) { activate(player) }
-                                .buttonStyle(.plain).foregroundStyle(Color.notchBlue)
+                                .buttonStyle(.plain).foregroundStyle(accent)
                                 .font(.system(size: 11, weight: .semibold))
                             let others = media.installed.filter { $0 != player }
                             if !others.isEmpty {
@@ -90,7 +91,7 @@ struct MediaPanel: View {
                 Text(error).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
             } else if !showingAppAudio, let player = media.nowPlaying?.player, media.permissions[player] == .denied {
                 Button("Allow playback controls in Automation settings") { media.openAutomationSettings() }
-                    .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(Color.notchBlue)
+                    .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(accent)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 10)

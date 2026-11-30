@@ -148,6 +148,7 @@ final class NotchConversationModel: ObservableObject {
 }
 
 struct NotchConversationView: View {
+    @Environment(\.notchAccent) private var accent
     let event: CompletionEvent
     let layout: NotchLayout
     @ObservedObject var model: NotchConversationModel
@@ -262,7 +263,7 @@ struct NotchConversationView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(canSend ? Color.black : Color(white: 0.53))
                         .frame(width: 25, height: 25)
-                        .background(Circle().fill(canSend ? Color.notchBlue : Color(white: 0.17)))
+                        .background(Circle().fill(canSend ? accent : Color(white: 0.17)))
                 }
                 .buttonStyle(.plain).disabled(!canSend)
                 .help(active ? "Session is working" : "Send follow-up (⌘↩)")
@@ -292,6 +293,7 @@ struct NotchConversationView: View {
 /// An AppKit text view makes Return a newline and ⌘Return a deliberate send,
 /// including when the nonactivating panel is floating above a different app.
 private struct NotchReplyEditor: NSViewRepresentable {
+    @Environment(\.notchAccent) private var accent
     @Binding var text: String
     let editable: Bool
     let send: () -> Void
@@ -357,7 +359,6 @@ private struct NotchReplyEditor: NSViewRepresentable {
         editor.isRichText = false
         editor.drawsBackground = false
         editor.textColor = NSColor(white: 0.93, alpha: 1)
-        editor.insertionPointColor = .white
         editor.font = .systemFont(ofSize: 12.5)
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
@@ -379,6 +380,7 @@ private struct NotchReplyEditor: NSViewRepresentable {
         context.coordinator.owner = self
         editor.performSend = send
         editor.isEditable = editable
+        editor.insertionPointColor = NSColor(accent)
         if editor.string != text { editor.string = text }
     }
 }

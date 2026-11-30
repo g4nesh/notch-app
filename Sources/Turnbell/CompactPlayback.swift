@@ -57,6 +57,7 @@ struct CompactNotchMetrics {
 }
 
 struct PlayerMark: View {
+    @Environment(\.notchAccent) private var accent
     let player: MediaPlayer?
     let size: CGFloat
     var app: AppAudioSource? = nil
@@ -90,7 +91,7 @@ struct PlayerMark: View {
                     .interpolation(.high).scaledToFit()
             } else {
                 Image(systemName: player == nil ? "speaker.wave.2.fill" : "music.note")
-                    .font(.system(size: size * 0.78, weight: .semibold)).foregroundStyle(Color.notchBlue)
+                    .font(.system(size: size * 0.78, weight: .semibold)).foregroundStyle(accent)
             }
         }
         .frame(width: size, height: size)
@@ -101,6 +102,8 @@ struct PlayerMark: View {
 /// Four 2-point bars with a centered baseline, as in Boring Notch's compact music view.
 /// Core Animation keeps them moving in the nonactivating panel without waking SwiftUI each frame.
 struct PlaybackBars: NSViewRepresentable {
+    @Environment(\.notchAccent) private var accent
+    @Environment(\.notchAnimatesPlayback) private var animatePlayback
     let playing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -121,7 +124,6 @@ struct PlaybackBars: NSViewRepresentable {
             super.init(frame: frameRect)
             wantsLayer = true
             for bar in bars {
-                bar.backgroundColor = NSColor(srgbRed: 0.42, green: 0.68, blue: 1, alpha: 1).cgColor
                 bar.cornerRadius = 1
                 layer?.addSublayer(bar)
             }
@@ -142,6 +144,14 @@ struct PlaybackBars: NSViewRepresentable {
         func setStyle(_ next: Style) {
             style = next
             updateBars()
+        }
+
+        func setTint(_ color: CGColor) {
+            guard bars.first?.backgroundColor != color else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in bars { bar.backgroundColor = color }
+            CATransaction.commit()
         }
 
         override func viewDidMoveToWindow() {
@@ -175,6 +185,7 @@ struct PlaybackBars: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Spectrum { Spectrum(frame: .zero) }
     func updateNSView(_ view: Spectrum, context: Context) {
-        view.setStyle(playing ? (reduceMotion ? .still : .moving) : .resting)
+        view.setTint(NSColor(accent).cgColor)
+        view.setStyle(playing ? (animatePlayback && !reduceMotion ? .moving : .still) : .resting)
     }
 }

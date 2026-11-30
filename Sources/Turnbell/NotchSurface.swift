@@ -18,6 +18,7 @@ extension View {
 }
 
 struct NotchSurface: View {
+    @Environment(\.notchAccent) private var accent
     let content: NotchContent
     let layout: NotchLayout
     let page: NotchPage
@@ -63,7 +64,6 @@ struct NotchSurface: View {
         }
         .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
         .foregroundStyle(Color.white)
-        .tint(.notchBlue)
         .environment(\.colorScheme, .dark)
         .onDrop(of: [.fileURL], delegate: NotchDrop(openShelf: openShelf))
     }
@@ -132,7 +132,7 @@ struct NotchSurface: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Color.clear.frame(width: layout.cameraWidth)
                         HStack(spacing: 4) {
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.notchBlue)
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(accent)
                             Text("Finished").font(.system(size: 10, weight: .medium))
                         }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -168,10 +168,10 @@ struct NotchSurface: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Circle().fill(active ? Color.notchBlue : Color(white: 0.48)).frame(width: 5, height: 5)
+                    Circle().fill(active ? accent : Color(white: 0.48)).frame(width: 5, height: 5)
                     Text(active ? "\(activities.count) running" : "Idle")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(active ? Color.notchBlue : secondary)
+                        .foregroundStyle(active ? accent : secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: layout.cameraWidth)
                 PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
@@ -244,7 +244,7 @@ struct NotchSurface: View {
                                 Text("No active turns reported")
                                     .font(.system(size: 13, weight: .medium))
                                 Button("Check agent connections", action: settings)
-                                    .font(.system(size: 10)).foregroundStyle(Color.notchBlue)
+                                    .font(.system(size: 10)).foregroundStyle(accent)
                                     .buttonStyle(.plain)
                             }
                             Spacer()
@@ -266,12 +266,12 @@ struct NotchSurface: View {
         Button { select(value) } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(page == value || (value == .sound && soundPlaying) ? Color.notchBlue : secondary)
+                    .foregroundStyle(page == value || (value == .sound && soundPlaying) ? accent : secondary)
                 if !iconOnly { Text(name).font(.system(size: 12, weight: .semibold)) }
             }
             .padding(.horizontal, 7).frame(height: NotchLayout.toolbarHeight)
             .foregroundStyle(page == value ? Color.white : secondary)
-            .background(Capsule().fill(page == value ? Color.notchBlue.opacity(0.15) : .clear))
+            .background(Capsule().fill(page == value ? accent.opacity(0.15) : .clear))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -284,8 +284,8 @@ struct NotchSurface: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
                 .frame(width: 24, height: 24)
-                .foregroundStyle(selected ? Color.notchBlue : secondary)
-                .background(Circle().fill(selected ? Color.notchBlue.opacity(0.13) : Color(white: 0.095)))
+                .foregroundStyle(selected ? accent : secondary)
+                .background(Circle().fill(selected ? accent.opacity(0.13) : Color(white: 0.095)))
         }
         .buttonStyle(.plain).accessibilityLabel(label).help(label)
     }
@@ -295,7 +295,7 @@ struct NotchSurface: View {
             Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(secondary)
             if let count {
                 Text("\(count)").font(.system(size: 9, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.notchBlue)
+                    .foregroundStyle(accent)
             }
             Spacer()
         }.padding(.leading, 3).frame(height: 21)
@@ -320,12 +320,12 @@ struct NotchSurface: View {
                 let text = seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
                     : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
                 HStack(spacing: 4) {
-                    Circle().fill(Color.notchBlue).frame(width: 4, height: 4)
+                    Circle().fill(accent).frame(width: 4, height: 4)
                     Text(text).font(.system(size: 10, weight: .medium).monospacedDigit())
                 }
-                .foregroundStyle(Color.notchBlue)
+                .foregroundStyle(accent)
                 .padding(.horizontal, 7).frame(height: 20)
-                .background(Capsule().fill(Color.notchBlue.opacity(0.09)))
+                .background(Capsule().fill(accent.opacity(0.09)))
                 .accessibilityLabel("Running for \(seconds) seconds")
             }
         }

@@ -1,10 +1,6 @@
 import AppKit
 import SwiftUI
 
-extension Color {
-    static let notchBlue = Color(.sRGB, red: 0.42, green: 0.68, blue: 1, opacity: 1)
-}
-
 // The concave shoulders and rounded lower corners adapt the MIT-licensed
 // NotchShape from Kai Azim's DynamicNotchKit. The floating form is for external displays.
 struct NotchOutline: Shape {
@@ -47,7 +43,7 @@ struct NotchOutline: Shape {
 extension AgentSource {
     var notchTint: Color {
         switch self {
-        case .codex: return .notchBlue
+        case .codex: return Color(.sRGB, red: 0.42, green: 0.68, blue: 1)
         case .claude: return Color(red: 0.99, green: 0.66, blue: 0.49)
         }
     }
@@ -126,6 +122,7 @@ struct NotchSessionAction: Equatable {
 }
 
 struct NotchSessionButton: View {
+    @Environment(\.notchAccent) private var accent
     let action: NotchSessionAction
     @State private var copied = false
 
@@ -145,7 +142,7 @@ struct NotchSessionButton: View {
         } label: {
             Image(systemName: copied ? "checkmark" : (link == nil ? "doc.on.doc" : "arrow.up.right"))
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(copied ? Color.notchBlue : Color(white: 0.75))
+                .foregroundStyle(copied ? accent : Color(white: 0.75))
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(Color(white: 0.14)))
         }
