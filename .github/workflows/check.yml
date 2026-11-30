@@ -18,6 +18,10 @@ jobs:
         run: ./scripts/build-app.sh --universal
       - name: Exercise packaged integration helper
         run: /usr/bin/python3 Integrations/test_bridge.py dist/Notch.app/Contents/Helpers/turnbell-hook
+      - name: Check YouTube playback events
+        run: node --test Integrations/test_chrome_extension.js
+      - name: Exercise packaged Chrome helper
+        run: /usr/bin/python3 Integrations/test_chrome_host.py dist/Notch.app/Contents/Helpers/notch-chrome-host
       - name: Archive app
         run: ditto -c -k --keepParent dist/Notch.app dist/Notch-macOS.zip
       - uses: actions/upload-artifact@v4

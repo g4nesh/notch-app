@@ -65,6 +65,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         CalendarIntegration.shared.onClear = { [weak self] in self?.clearAppReminders(notices: false) }
         if enabled { DesktopApps.notices.start() }
         CalendarIntegration.shared.start()
+        ChromeYouTubeSetup.shared.restore()
         // Login launches stay quiet. A deliberate launch opens the panel immediately.
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)
         let checkOnLaunch = CommandLine.arguments.contains("--check")
@@ -76,7 +77,10 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             }.value
             if checkOnLaunch { runCheck() }
         }
-        if CommandLine.arguments.contains("--connect-apps") {
+        if CommandLine.arguments.contains("--connect-youtube") {
+            ChromeYouTubeSetup.shared.prepare()
+            showConnections()
+        } else if CommandLine.arguments.contains("--connect-apps") {
             showConnections()
             CalendarIntegration.shared.connect { DesktopApps.notices.connect() }
         } else if CommandLine.arguments.contains("--connections") {

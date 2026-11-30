@@ -1,5 +1,6 @@
 import AudioToolbox
 import CoreAudio
+import NotchCore
 import SwiftUI
 
 /// The visible application that owns an output stream, including streams opened by nested helpers.
@@ -7,6 +8,7 @@ struct AppAudioSource: Equatable, Identifiable {
     let bundleID: String
     let name: String
     let url: URL
+    var browser: ChromeInstance?
     var id: String { bundleID }
 
     static func outerApplication(at path: URL?) -> URL? {
@@ -36,7 +38,8 @@ struct AppAudioSource: Equatable, Identifiable {
         let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ??
                    bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ??
                    url.deletingPathExtension().lastPathComponent
-        return .init(bundleID: id, name: name, url: url)
+        return .init(bundleID: id, name: name, url: url,
+                     browser: ChromeInstance.supports(id) ? ChromeInstance.owning(pid) : nil)
     }
 }
 
@@ -47,6 +50,7 @@ final class SystemAudio: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var outputPlayers = Set<MediaPlayer>()
     @Published private(set) var outputApps: [AppAudioSource] = []
+    @Published private(set) var browserConnected = false
     @Published private(set) var hasOtherOutput = false
     @Published private(set) var outputName = "Audio output"
     @Published private(set) var volume: Float?
@@ -65,8 +69,24 @@ final class SystemAudio: ObservableObject {
     private var lastScan: TimeInterval = 0
     private var appCache: [AudioObjectID: AppAudioSource] = [:]
 
+    private var browserMonitor: BrowserPlaybackMonitor?
+    private var browserState = BrowserPlaybackState()
+    private var browserFilter = BrowserOutputFilter()
+
     init(observe: Bool = true) {
-        if observe { configure() }
+        guard observe else { return }
+        configure()
+        let monitor = BrowserPlaybackMonitor { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.browserState = state
+                let connected = state.regularChromeConnected
+                if self.browserConnected != connected { self.browserConnected = connected }
+                self.refresh()
+            }
+        }
+        browserMonitor = monitor
+        monitor.start()
     }
 
     deinit {
@@ -119,20 +139,21 @@ final class SystemAudio: ObservableObject {
     // check just the running bits of the streams we last saw, without resolving apps
     // or walking every device on each tick. A full scan also recovers missed starts.
     private func scheduleReconciliation() {
-        let interval: TimeInterval = isPlaying ? 0.1 : 1.5
+        let active = !activeOutputObjects.isEmpty
+        let interval: TimeInterval = active ? 0.1 : 1.5
         guard reconcile?.timeInterval != interval else { return }
         reconcile?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconcileOutput() }
         }
-        timer.tolerance = isPlaying ? 0.01 : 0.3
+        timer.tolerance = active ? 0.01 : 0.3
         timer.fireDate = Date(timeIntervalSinceNow: interval)
         RunLoop.main.add(timer, forMode: .common)
         reconcile = timer
     }
 
     private func reconcileOutput() {
-        if isPlaying && ProcessInfo.processInfo.systemUptime - lastScan < 1.5 {
+        if !activeOutputObjects.isEmpty && ProcessInfo.processInfo.systemUptime - lastScan < 1.5 {
             let property: AudioObjectPropertyAddress
             if #available(macOS 14.2, *) { property = Self.address(kAudioProcessPropertyIsRunningOutput) }
             else { property = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere) }
@@ -151,6 +172,7 @@ final class SystemAudio: ObservableObject {
         var players = Set<MediaPlayer>()
         var apps: [String: AppAudioSource] = [:]
         var other = false
+        let now = Date().timeIntervalSince1970
         if #available(macOS 14.2, *) {
             let running = Self.address(kAudioProcessPropertyIsRunningOutput)
             for process in audioProcesses() where scalar(process, running, default: UInt32(0)) != 0 {
@@ -163,6 +185,9 @@ final class SystemAudio: ObservableObject {
                 let app = appCache[process] ?? AppAudioSource.resolve(bundleID: id,
                     pid: scalar(process, Self.address(kAudioProcessPropertyPID), default: Int32(0)))
                 if let app { appCache[process] = app }
+                if let browser = app?.browser, browserFilter.suppress(process, owner: browser, state: browserState, now: now) {
+                    continue
+                }
                 if let player = MediaPlayer.audioSource(bundleID: app?.bundleID) {
                     players.insert(player)
                 } else {
@@ -174,6 +199,7 @@ final class SystemAudio: ObservableObject {
             other = hasOutput && scalar(device, Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)) != 0
             if other { activeOutputObjects.append(device) }
         }
+        browserFilter.retain(running: activeOutputObjects)
         if outputPlayers != players { outputPlayers = players }
         // Newly active apps take the compact wing first. Reconciliation keeps that order stable.
         let continuing = outputApps.compactMap { apps.removeValue(forKey: $0.bundleID) }

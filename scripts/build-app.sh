@@ -33,6 +33,7 @@ trap cleanup EXIT
 
 mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp Resources/Info.plist "$app/Contents/Info.plist"
+cp -R Integrations/Chrome "$app/Contents/Resources/YouTube"
 /usr/bin/plutil -lint "$app/Contents/Info.plist" >/dev/null
 mkdir -p "$app/Contents/Resources/Licenses"
 cp LICENSE Licenses/DynamicNotchKit.txt "$app/Contents/Resources/Licenses/"
@@ -40,22 +41,26 @@ cp LICENSE Licenses/DynamicNotchKit.txt "$app/Contents/Resources/Licenses/"
 if [[ "${1:-}" == --universal ]]; then
     binaries=()
     helpers=()
+    chrome_hosts=()
     for arch in "${architectures[@]}"; do
         swift build -c release --arch "$arch"
         bin_path=$(swift build -c release --arch "$arch" --show-bin-path)
         binaries+=("$bin_path/Turnbell")
         helpers+=("$bin_path/turnbell-hook")
+        chrome_hosts+=("$bin_path/notch-chrome-host")
     done
     /usr/bin/lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Notch"
+    /usr/bin/lipo -create "${chrome_hosts[@]}" -output "$app/Contents/Helpers/notch-chrome-host"
     /usr/bin/lipo -create "${helpers[@]}" -output "$app/Contents/Helpers/turnbell-hook"
 else
     swift build -c release
     bin_path=$(swift build -c release --show-bin-path)
     cp "$bin_path/Turnbell" "$app/Contents/MacOS/Notch"
-    cp "$bin_path/turnbell-hook" "$app/Contents/Helpers/"
+    cp "$bin_path/turnbell-hook" "$bin_path/notch-chrome-host" "$app/Contents/Helpers/"
 fi
 
 swift -module-cache-path "$CLANG_MODULE_CACHE_PATH" scripts/make-icon.swift "$app/Contents/Resources/Notch.icns"
+/usr/bin/codesign --force --sign - --identifier com.g4nesh.Turnbell.youtube "$app/Contents/Helpers/notch-chrome-host"
 /usr/bin/codesign --force --sign - --identifier com.g4nesh.Turnbell.hook "$app/Contents/Helpers/turnbell-hook"
 /usr/bin/codesign --force --sign - "$app"
 /usr/bin/codesign --verify --strict --deep "$app"

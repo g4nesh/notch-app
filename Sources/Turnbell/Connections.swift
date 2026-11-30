@@ -287,6 +287,8 @@ private struct ConnectionsView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     sectionTitle("Apps")
                     VStack(alignment: .leading, spacing: 12) {
+                        ChromeYouTubeSettings()
+                        Divider()
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Calendar").fontWeight(.semibold)

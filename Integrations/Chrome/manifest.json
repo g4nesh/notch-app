@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube playback for the notch",
+  "description": "Updates your Mac\u2019s notch as YouTube plays or pauses.",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqZvsg50gzQe1iH8/IhuVMQW2/QoHUNK6Kh6kz8HGzw870cwiQTr0HCq/LuxzWRVXAvqrBf3Jn1J/iG5IZ0bF0n5b1o5C4CCESlbKdDELytGH08R8w1YX7FzcRRpPLrvE8sIVr9xswIVprecltT9VzUnN997CjQQJx4P+kuXva3fxKFyG3Ax0YjUsOKEHs844NCJfzAN2ex1mT9jPQIsiFXyp0Hdo+Xpvr1lL+MbQMXXkMVpXCLljN+uiEX8bMD9kJxffUfXXLdiWWFnZ/sJIidSpc/TVhltXIdu2v2te3OLTITe3FjrtMOJm//BtZI7LplW6p7hB8YT/37N8R/oV5QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}
