@@ -4,23 +4,40 @@ import Testing
 @testable import Turnbell
 
 @Test func compactMediaFitsOutsideTheCameraAndInsideTheOutline() {
-    let camera: CGFloat = 185
-    for h: CGFloat in [28, 32, 38] {
-        let metrics = CompactNotchMetrics(height: h)
-        let frame = CGRect(x: 0, y: 0, width: metrics.width(camera: camera), height: h)
-        let outline = NotchOutline(attached: true, expanded: false).path(in: frame).cgPath
-        let leftCenter = CGPoint(x: metrics.wing / 2 + 2, y: h / 2)
-        let rightCenter = CGPoint(x: frame.width - leftCenter.x, y: h / 2)
-        for center in [leftCenter, rightCenter] {
-            for x in [center.x - metrics.mark / 2, center.x + metrics.mark / 2] {
-                for y in [center.y - metrics.mark / 2, center.y + metrics.mark / 2] {
-                    #expect(outline.contains(CGPoint(x: x, y: y)))
-                    #expect(metrics.isSoundWing(x, in: frame))
+    for camera: CGFloat in [0, 185] {
+        for height: CGFloat in [28, 32, 38] {
+            for count in 0...2 {
+                for playing in [false, true] where playing || count > 0 {
+                    let metrics = CompactNotchMetrics(height: height, cameraWidth: camera,
+                                                      activeProviders: count, hasPlayback: playing)
+                    let bounds = CGRect(x: 0, y: 0, width: metrics.width, height: height)
+                    let outline = NotchOutline(attached: camera > 0, expanded: false).path(in: bounds).cgPath
+                    func checkGlyph(left: CGFloat, size: CGFloat) {
+                        for x in [left, left + size] {
+                            for y in [(height - size) / 2, (height + size) / 2] {
+                                #expect(outline.contains(CGPoint(x: x, y: y)))
+                            }
+                        }
+                        if camera > 0 {
+                            #expect(left + size <= metrics.leadingWidth || left >= metrics.leadingWidth + camera)
+                        }
+                    }
+                    for index in 0..<count {
+                        let left = metrics.outerInset + CGFloat(index) * (metrics.agentMark + CompactNotchMetrics.agentSpacing)
+                        checkGlyph(left: left, size: metrics.agentMark)
+                    }
+                    if playing {
+                        checkGlyph(left: metrics.playerStart, size: metrics.playerSize)
+                        checkGlyph(left: metrics.barsStart, size: CompactNotchMetrics.barsSize)
+                        let gap = metrics.barsStart - (metrics.playerStart + metrics.playerSize)
+                        #expect(gap >= camera)
+                        // An external display needs only normal inter-icon spacing.
+                        if camera == 0 { #expect(gap <= 8) }
+                    }
+                    #expect(metrics.width - metrics.leadingWidth - metrics.trailingWidth == camera)
                 }
             }
         }
-        #expect(!metrics.isSoundWing(frame.midX, in: frame))
-        #expect(frame.width - metrics.wing * 2 == camera)
     }
 }
 
@@ -55,10 +72,7 @@ import Testing
     controller.setEnabled(true)
     defer { controller.setEnabled(false) }
     let window = try #require(app.windows.first { $0.title == "Agent activity" && !existing.contains($0.windowNumber) })
-    let idle = window.frame.size
-
     let screen = try #require(window.screen)
-    let wide = NotchLayout(screen: screen, content: .idle, page: .activity, active: 0, recent: 0, hasPlayback: true).frame.size
     func wait(upTo seconds: Double, for condition: () -> Bool) async throws -> Bool {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
@@ -70,12 +84,21 @@ import Testing
         media.receive(["Player State": state, "Name": "Playback test"], from: .spotify)
     }
 
-    for state in ["Paused", "Stopped"] {
+    let running = ActivitySession(id: UUID(), source: .codex, project: "Fixture",
+                                  sessionID: UUID().uuidString, startedAt: .now)
+    for (state, sessions) in [("Paused", [ActivitySession]()), ("Stopped", [running])] {
+        controller.updateActivities(sessions)
+        func frame(playing: Bool) -> CGRect {
+            NotchLayout(screen: screen, content: .idle, page: .activity, active: sessions.count, recent: 0,
+                        hasPlayback: playing, activeProviders: sessions.count).frame
+        }
+        let quiet = frame(playing: false), wide = frame(playing: true)
+        try #require(await wait(upTo: 1, for: { window.frame == quiet }))
         announce("Playing")
-        let opened = try await wait(upTo: 1, for: { window.frame.size == wide })
+        let opened = try await wait(upTo: 1, for: { window.frame == wide })
         try #require(opened)
         announce(state)
-        let closed = try await wait(upTo: 0.4, for: { window.frame.size == idle })
+        let closed = try await wait(upTo: 0.4, for: { window.frame == quiet })
         #expect(closed, "Retract on the player signal: \(state)")
     }
 }

@@ -82,8 +82,7 @@ struct NotchSurface: View {
                             CompactAgentMark(source: source, size: metrics.agentMark)
                         }
                     }
-                    .padding(.leading, layout.attached ? 4 : 0)
-                    .frame(width: metrics.agentWidth)
+                    .padding(.leading, metrics.outerInset)
                     .accessibilityHidden(true)
                 } else if !layout.attached && !playing {
                     Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
@@ -95,31 +94,36 @@ struct NotchSurface: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(active ? "Open Activity, \(names) running, \(activities.count) active" : "Open agent activity")
-        .overlay {
+        .overlay(alignment: .leading) {
             if let compactPlayback {
+                // Keep the outgoing player at the camera edge during its short pause fade.
+                let playbackMetrics = playing ? metrics : CompactNotchMetrics(height: wingHeight,
+                    cameraWidth: layout.cameraWidth, activeProviders: activeProviders.count, hasPlayback: true)
                 HStack(spacing: 0) {
+                    Color.clear.frame(width: playbackMetrics.playerHitStart).allowsHitTesting(false)
                     Button(action: openSound) {
-                        PlayerMark(player: compactPlayback.player, size: metrics.mark, app: compactPlayback.app)
-                            .padding(.leading, layout.attached ? 4 : 0)
-                            .frame(width: metrics.wing, height: wingHeight)
+                        PlayerMark(player: compactPlayback.player, size: playbackMetrics.playerSize, app: compactPlayback.app)
+                            .padding(.leading, playbackMetrics.playerStart - playbackMetrics.playerHitStart)
+                            .frame(width: playbackMetrics.leadingWidth - playbackMetrics.playerHitStart, height: wingHeight, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
                     Color.clear.frame(width: layout.cameraWidth).allowsHitTesting(false)
                     Button(action: openSound) {
-                        PlaybackBars(playing: compactPlayback.playing)
-                            .frame(width: 16, height: 16)
-                            .padding(.trailing, layout.attached ? 4 : 0)
-                            .frame(width: metrics.wing, height: wingHeight)
+                        PlaybackBars(playing: playing)
+                            .frame(width: CompactNotchMetrics.barsSize, height: CompactNotchMetrics.barsSize)
+                            .padding(.leading, playbackMetrics.barsStart - playbackMetrics.leadingWidth - layout.cameraWidth)
+                            .frame(width: playbackMetrics.trailingWidth, height: wingHeight, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open sound controls")
                 }
                 .fixedSize()
-                .offset(x: metrics.agentWidth / 2)
                 .buttonStyle(.plain)
                 .opacity(playing ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.075), value: playing)
+                .offset(x: layout.attached ? metrics.leadingWidth - playbackMetrics.leadingWidth
+                                           : (layout.frame.width - playbackMetrics.width) / 2)
                 .allowsHitTesting(playing)
                 .accessibilityHidden(!playing)
             }

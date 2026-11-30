@@ -8,30 +8,52 @@ struct CompactPlayback: Equatable {
     var app: AppAudioSource? = nil
 }
 
-/// Provider marks sit to the left of the player. The camera and waveform keep their positions.
+/// All positions are in panel points. The camera starts at leadingWidth.
 struct CompactNotchMetrics {
-    let mark: CGFloat
-    let wing: CGFloat
-    let agentMark: CGFloat
-    let agentWidth: CGFloat
     static let agentSpacing: CGFloat = 5
+    static let barsSize: CGFloat = 16
 
-    init(height: CGFloat, activeProviders: Int = 0) {
-        mark = min(26, max(14, height - 12))
-        // Ten points of breathing room in the black body, plus its six-point outer shoulder.
-        wing = mark + 10 + 6
-        agentMark = min(18, mark)
-        agentWidth = activeProviders == 0 ? 0 :
-            16 + CGFloat(activeProviders) * agentMark + CGFloat(activeProviders - 1) * Self.agentSpacing
-    }
+    let outerInset: CGFloat
+    let agentMark: CGFloat
+    let agentGroupWidth: CGFloat
+    let playerSize: CGFloat
+    let playerStart: CGFloat
+    let playerHitStart: CGFloat
+    let leadingWidth: CGFloat
+    let trailingWidth: CGFloat
+    let barsStart: CGFloat
+    let width: CGFloat
 
-    func width(camera: CGFloat, hasPlayback: Bool = true) -> CGFloat {
-        camera + agentWidth + (hasPlayback ? 2 * wing : 0)
+    init(height: CGFloat, cameraWidth: CGFloat, activeProviders: Int, hasPlayback: Bool) {
+        let attached = cameraWidth > 0
+        // The attached silhouette has a six-point shoulder before its visible sidewall.
+        outerInset = attached ? 12 : 6
+        agentMark = min(18, max(14, height - 12))
+        playerSize = min(26, max(16, height - 8)) // App icons include transparent artwork margins.
+        let count = max(0, activeProviders)
+        agentGroupWidth = CGFloat(count) * agentMark + CGFloat(max(0, count - 1)) * Self.agentSpacing
+        let agentEnd = outerInset + agentGroupWidth
+        let playerGap: CGFloat = 3
+        playerStart = count == 0 ? outerInset - 1 : agentEnd + playerGap
+        playerHitStart = count == 0 ? 0 : agentEnd + playerGap / 2
+
+        if hasPlayback {
+            leadingWidth = playerStart + playerSize + (attached ? 4 : 2)
+            let barsInset: CGFloat = attached ? 8 : 2
+            trailingWidth = barsInset + Self.barsSize + outerInset
+            barsStart = leadingWidth + cameraWidth + barsInset
+        } else {
+            leadingWidth = count == 0 ? 0 : agentEnd + (attached ? 5 : outerInset)
+            trailingWidth = 0
+            barsStart = leadingWidth + cameraWidth
+        }
+        width = leadingWidth + cameraWidth + trailingWidth
     }
 
     func isSoundWing(_ x: CGFloat, in frame: CGRect) -> Bool {
-        let playerStart = frame.minX + agentWidth
-        return (x >= playerStart && x < playerStart + wing) || x > frame.maxX - wing
+        let local = x - frame.minX
+        guard trailingWidth > 0, local >= 0, local < frame.width else { return false }
+        return (local >= playerHitStart && local < leadingWidth) || local >= frame.width - trailingWidth
     }
 }
 

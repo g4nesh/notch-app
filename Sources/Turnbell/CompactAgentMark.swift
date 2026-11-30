@@ -37,7 +37,7 @@ struct CompactAgentMark: View {
                     .renderingMode(.template)
                     .resizable().interpolation(.high).scaledToFit()
                     // Claude's tray template includes a wide transparent margin.
-                    .scaleEffect(source == .claude ? 1.3 : 1)
+                    .scaleEffect(source == .claude ? 1.4 : 1)
             } else {
                 Image(systemName: source == .codex ? "terminal" : "asterisk")
                     .resizable().scaledToFit().padding(1)

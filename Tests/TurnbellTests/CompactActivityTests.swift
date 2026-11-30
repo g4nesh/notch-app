@@ -3,14 +3,42 @@ import Testing
 @testable import Turnbell
 
 @Test func activityMarkAndCameraOpenActivityWhilePlayerAndBarsOpenSound() {
-    for count in 1...2 {
-        let metrics = CompactNotchMetrics(height: 32, activeProviders: count)
-        let frame = CGRect(x: 120, y: 0, width: metrics.width(camera: 185), height: 32)
-        let playerStart = frame.minX + metrics.agentWidth
-        #expect(!metrics.isSoundWing(frame.minX + metrics.agentWidth / 2, in: frame))
-        #expect(metrics.isSoundWing(playerStart + metrics.wing / 2, in: frame))
-        #expect(!metrics.isSoundWing(playerStart + metrics.wing + 92, in: frame))
-        #expect(metrics.isSoundWing(frame.maxX - metrics.wing / 2, in: frame))
+    for camera: CGFloat in [0, 185] {
+        for count in 0...2 {
+            for playing in [false, true] {
+                let metrics = CompactNotchMetrics(height: 32, cameraWidth: camera,
+                                                  activeProviders: count, hasPlayback: playing)
+                // Secondary displays can have negative desktop coordinates; hit tests receive screen X.
+                let frame = CGRect(x: -870, y: 500, width: metrics.width, height: 32)
+                func sound(at localX: CGFloat) -> Bool {
+                    metrics.isSoundWing(frame.minX + localX, in: frame)
+                }
+                if !playing {
+                    #expect(!stride(from: CGFloat(0), through: frame.width, by: 0.5).contains { sound(at: $0) })
+                    continue
+                }
+                #expect(!sound(at: -1))
+                #expect(!sound(at: frame.width + 1))
+                for index in 0..<count {
+                    let left = metrics.outerInset + CGFloat(index) * (metrics.agentMark + CompactNotchMetrics.agentSpacing)
+                    #expect(!sound(at: left + 0.1))
+                    #expect(!sound(at: left + metrics.agentMark - 0.1))
+                }
+                if count > 0 {
+                    let visualGap = metrics.playerStart - (metrics.outerInset + metrics.agentGroupWidth)
+                    #expect((0...5).contains(visualGap))
+                    #expect(!sound(at: metrics.playerHitStart - 0.1))
+                    #expect(sound(at: metrics.playerHitStart + 0.1))
+                }
+                #expect(sound(at: metrics.playerStart + metrics.playerSize / 2))
+                #expect(sound(at: metrics.barsStart + CompactNotchMetrics.barsSize / 2))
+                if camera > 0 {
+                    #expect(!sound(at: metrics.leadingWidth + 0.1))
+                    #expect(!sound(at: metrics.leadingWidth + camera / 2))
+                    #expect(!sound(at: metrics.leadingWidth + camera - 0.1))
+                }
+            }
+        }
     }
 }
 
@@ -48,10 +76,18 @@ import Testing
     let both = compactFrame(2)
     #expect(single != idle)
     #expect(both.width > single.width)
-    if screen.cameraHousing != nil {
-        #expect(single.height == idle.height && single.maxX == idle.maxX)
-        #expect(both.height == idle.height && both.maxX == idle.maxX)
-        #expect(compactFrame(2, music: true).maxX == compactFrame(0, music: true).maxX)
+    for count in 0...2 {
+        for playing in [false, true] {
+            let layout = NotchLayout(screen: screen, content: .idle, page: .activity, active: count, recent: 0,
+                                     hasPlayback: playing, activeProviders: count)
+            if let camera = screen.cameraHousing {
+                #expect(layout.frame.height == camera.height)
+                #expect(abs(layout.frame.minX + layout.compact.leadingWidth - camera.minX) <= 0.5)
+                #expect(abs(layout.frame.maxX - layout.compact.trailingWidth - camera.maxX) <= 0.5)
+            } else {
+                #expect(abs(layout.frame.midX - screen.frame.midX) <= 0.5)
+            }
+        }
     }
     controller.updateActivities([codex])
     try await waitForFrame(single)

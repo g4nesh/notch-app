@@ -69,15 +69,16 @@ struct NotchLayout {
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
         headerHeight = max(29, camera?.height ?? 0)
-        compact = CompactNotchMetrics(height: camera?.height ?? 28, activeProviders: activeProviders)
+        compact = CompactNotchMetrics(height: camera?.height ?? 28, cameraWidth: cameraWidth,
+                                      activeProviders: activeProviders, hasPlayback: hasPlayback)
         var center = camera?.midX ?? screen.frame.midX
         let width, height: CGFloat
         switch content {
         case .idle:
             let hasIndicators = hasPlayback || activeProviders > 0
             height = camera?.height ?? (hasIndicators ? 28 : 13)
-            width = hasIndicators ? compact.width(camera: cameraWidth, hasPlayback: hasPlayback) : (camera?.width ?? 58)
-            if attached { center -= compact.agentWidth / 2 }
+            width = hasIndicators ? compact.width : (camera?.width ?? 58)
+            if attached { center += (compact.trailingWidth - compact.leadingWidth) / 2 }
         case .completion(let event):
             width = max(310, cameraWidth + 211)
             height = headerHeight + (event.summary?.isEmpty == false ? 62 : 43)
@@ -212,12 +213,15 @@ private struct NotchCanvas: View {
 /// The opaque fill and its mask resize together in the window compositor. Keeping
 /// them outside the content transition also clips the outgoing text during a reversal.
 private final class NotchContainer: NSView {
+    private let host: NSView
     private let silhouette = CAShapeLayer()
     private let fill = CAGradientLayer()
     var attached = true
     var headerHeight = CGFloat(32)
+    var compactCenterX: CGFloat?
 
     init(host: NSView) {
+        self.host = host
         super.init(frame: .zero)
         wantsLayer = true
         layer?.mask = silhouette
@@ -230,6 +234,15 @@ private final class NotchContainer: NSView {
         addSubview(host)
     }
     required init?(coder: NSCoder) { nil }
+
+    // A new provider can extend just the left edge. Keep the content at its final
+    // screen coordinates while the window reveals it, clear of the physical camera.
+    func alignCompactContent() {
+        guard let window else { return }
+        let offset = (compactCenterX ?? window.frame.midX) - window.frame.midX
+        let origin = CGPoint(x: bounds.minX + offset, y: bounds.minY)
+        if host.frame.origin != origin { host.setFrameOrigin(origin) }
+    }
 
     func updateMask() {
         let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
@@ -574,8 +587,8 @@ final class NotchPanelController: NSObject {
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
-            let wing = CompactNotchMetrics(height: targetFrame.height, activeProviders: activeProviders.count)
-            let overSound = playbackActive && wing.isSoundWing(point.x, in: targetFrame)
+            let overSound = playbackActive && point.x >= panel.frame.minX && point.x < panel.frame.maxX &&
+                scene?.surface.layout.compact.isSoundWing(point.x, in: targetFrame) == true
             page = overSound ? .sound : .activity
             onShowActivity(false)
         case .close: onDismiss()
@@ -670,6 +683,11 @@ final class NotchPanelController: NSObject {
         }
         container?.attached = layout.attached
         container?.headerHeight = layout.headerHeight
+        if case .idle = content, layout.attached, panel.frame.height == layout.frame.height {
+            container?.compactCenterX = layout.frame.midX
+        } else {
+            container?.compactCenterX = nil
+        }
 
         if !animated {
             cancelResize()
@@ -690,6 +708,7 @@ final class NotchPanelController: NSObject {
                                  centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX)
             scheduleFrames(on: chosen)
         }
+        container?.alignCompactContent()
         container?.updateMask()
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -730,6 +749,7 @@ final class NotchPanelController: NSObject {
             panel.setFrame(CGRect(x: tick.centerX - size.width / 2, y: targetFrame.maxY - size.height,
                                   width: size.width, height: size.height), display: true)
         }
+        container?.alignCompactContent()
     }
 
     private func returnKeyboardIfCollapsed() {
