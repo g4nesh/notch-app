@@ -142,14 +142,14 @@ install_release() (
             # Identify the old bundle by inode, including signals arriving immediately after an exchange.
             if [[ -n "$previous_inode" ]]; then
                 if [[ "$(/usr/bin/stat -f %i "$incoming" 2>/dev/null)" == "$previous_inode" ]]; then
-                    if ! rename_app "$incoming" "$destination" 2; then
+                    if ! app_process stop "$destination" >/dev/null || ! rename_app "$incoming" "$destination" 2; then
                         preserve=yes
                         printf 'Previous app retained at %s.\n' "$incoming" >&2
                     fi
                 fi
                 if [[ "$preserve" == no && "$was_running" == yes ]]; then launch_app "$destination"; fi
             elif [[ "$(/usr/bin/stat -f %i "$destination" 2>/dev/null)" == "$new_inode" ]]; then
-                rename_app "$destination" "$incoming" 4
+                app_process stop "$destination" >/dev/null && rename_app "$destination" "$incoming" 4
             fi
         fi
         if [[ -n "$stage" && "$preserve" == no ]]; then /bin/rm -rf "$stage"; fi

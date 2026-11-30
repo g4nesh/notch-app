@@ -13,10 +13,16 @@ if [[ "${1:-}" == --run ]]; then
             *) fail "Unexpected URL: $1" ;;
         esac
     }
-    app_process() { if [[ "$1" == stop ]]; then echo yes; fi; }
+    app_process() {
+        if [[ -n "${foreign_instance:-}" ]]; then fail "Another copy is running"; fi
+        if [[ "$1" == stop ]]; then echo yes; fi
+    }
     launch_app() {
-        printf '%s\n' "$(app_field "$1" CFBundleVersion)" >> "$test_dir/opened"
-        [[ "$(app_field "$1" CFBundleVersion)" != "${fail_open_build:-}" ]]
+        local installed
+        installed=$(app_field "$1" CFBundleVersion)
+        printf '%s\n' "$installed" >> "$test_dir/opened"
+        if [[ "$installed" == "${interrupt_build:-}" ]]; then /bin/sh -c 'kill -TERM "$PPID"'; fi
+        [[ "$installed" != "${fail_open_build:-}" ]]
     }
     install_release "$test_dir/System Apps" "$test_dir/User Apps" "${test_os:-13.6}" "$(/usr/bin/uname -m)"
     exit
@@ -85,6 +91,11 @@ fail_open_build=15 reject 'Rolling back'
 current "$user_copy" 14
 [[ "$first_inode" == "$(/usr/bin/stat -f %i "$user_copy")" ]]
 [[ "$(tail -n 1 "$test_dir/opened")" == 14 ]]
+if interrupt_build=15 /bin/bash "$test_script" --run > "$test_dir/log" 2>&1; then fail 'Interrupted upgrade accepted'; fi
+current "$user_copy" 14
+[[ "$first_inode" == "$(/usr/bin/stat -f %i "$user_copy")" ]]
+foreign_instance=yes reject 'Another copy is running'
+current "$user_copy" 14
 run
 current "$user_copy" 15
 [[ -f "$test_dir/User Data/history" ]]
