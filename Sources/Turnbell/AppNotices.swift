@@ -16,7 +16,7 @@ struct BannerText: Hashable {
     let appName: String
     let title: String
     let body: String
-    let bundleIdentifier: String?
+    private(set) var bundleIdentifier: String?
 
     init?(summary: String, labels: [String: String], stackingID: String?, installedName: String?) {
         func clean(_ string: String?) -> String {
@@ -47,6 +47,14 @@ struct BannerText: Hashable {
         title = String((heading.isEmpty ? source : heading).prefix(240))
         body = String(detail.prefix(600))
         bundleIdentifier = Self.bundleID(in: stackingID) ?? Self.knownBundle(for: appName)
+    }
+
+    mutating func resolveRunningAppIfNeeded() {
+        if bundleIdentifier == nil {
+            bundleIdentifier = NSWorkspace.shared.runningApplications.first {
+                $0.localizedName?.caseInsensitiveCompare(appName) == .orderedSame
+            }?.bundleIdentifier
+        }
     }
 
     static func knownBundle(for name: String) -> String? {
@@ -116,23 +124,60 @@ enum NotificationNodeKind {
     }
 }
 
-private enum NotificationBannerReader {
+enum BannerObservation {
+    case accessNeeded, locked, unavailable, centerOpen, visible([VisibleBanner])
+
+    var hasAccess: Bool {
+        if case .accessNeeded = self { return false }
+        return true
+    }
+
+    fileprivate static func read() -> Self {
+        guard AXIsProcessTrusted() else { return .accessNeeded }
+        guard NotificationBannerReader.sessionVisible else { return .locked }
+        guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first else {
+            return .unavailable
+        }
+        guard !center.isActive else { return .centerOpen }
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return .unavailable }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return .unavailable }
+        let screens = displays.prefix(Int(count)).map(CGDisplayBounds)
+        guard let banners = NotificationBannerReader().visible(pid: center.processIdentifier, screens: screens) else { return .unavailable }
+        guard AXIsProcessTrusted() else { return .accessNeeded }
+        guard NotificationBannerReader.sessionVisible else { return .locked }
+        guard !center.isActive else { return .centerOpen }
+        return .visible(banners)
+    }
+}
+
+private final class NotificationBannerReader {
+    private let deadline = DispatchTime.now() + .milliseconds(850)
+    private var failed = false
+    private var canRead: Bool { !failed && !Task.isCancelled && DispatchTime.now() < deadline }
+
     static var sessionVisible: Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         return session["kCGSSessionOnConsoleKey"] as? Bool == true && session["CGSSessionScreenIsLocked"] as? Bool != true
     }
 
-    static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var result: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success ? result : nil
+        guard canRead else { return nil }
+        // AX sets the timeout per element. Child nodes do not inherit the setting on the app.
+        AXUIElementSetMessagingTimeout(element, 0.15)
+        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &result)
+        if status == .cannotComplete { failed = true }
+        return status == .success ? result : nil
     }
 
-    static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    func string(_ element: AXUIElement, _ attribute: String) -> String? {
         guard let raw = value(element, attribute) else { return nil }
         return (raw as? String) ?? (raw as? NSAttributedString)?.string
     }
 
-    static func rect(_ element: AXUIElement) -> CGRect? {
+    func rect(_ element: AXUIElement) -> CGRect? {
         guard let p = value(element, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
               let s = value(element, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
         var origin = CGPoint.zero, size = CGSize.zero
@@ -140,17 +185,17 @@ private enum NotificationBannerReader {
         return CGRect(origin: origin, size: size)
     }
 
-    static func children(_ element: AXUIElement) -> [AXUIElement] {
+    func children(_ element: AXUIElement) -> [AXUIElement] {
         if let visible = value(element, kAXVisibleChildrenAttribute) as? [AXUIElement] { return visible }
         let direct = value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
         return direct.isEmpty ? (value(element, "AXOrderedChildren") as? [AXUIElement] ?? []) : direct
     }
 
-    private static func bannerNodes(in window: AXUIElement) -> [AXUIElement] {
+    private func bannerNodes(in window: AXUIElement) -> [AXUIElement] {
         var visited = Set<AXUIElement>()
         var excluded = false
         func collect(_ node: AXUIElement, depth: Int) -> [AXUIElement] {
-            guard !excluded, visited.insert(node).inserted else { return [] }
+            guard canRead, !excluded, visited.insert(node).inserted else { return [] }
             guard depth <= 15, visited.count <= 256 else { excluded = true; return [] }
             guard value(node, "AXHidden") as? Bool != true else { return [] }
             let kind = NotificationNodeKind.classify(subrole: string(node, kAXSubroleAttribute),
@@ -168,10 +213,9 @@ private enum NotificationBannerReader {
     }
 
     // Read only the text belonging to visible alert/banner elements, never notification history or desktop widgets.
-    static func visible(pid: pid_t, screens: [CGRect]) -> [VisibleBanner]? {
-        guard AXIsProcessTrusted(), sessionVisible else { return nil }
+    func visible(pid: pid_t, screens: [CGRect]) -> [VisibleBanner]? {
         let center = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(center, 0.2)
+        AXUIElementSetMessagingTimeout(center, 0.15)
         var windowValue: CFTypeRef?
         let windowResult = AXUIElementCopyAttributeValue(center, kAXWindowsAttribute as CFString, &windowValue)
         if windowResult == .noValue { return [] }
@@ -179,6 +223,7 @@ private enum NotificationBannerReader {
         let focusedWindow = value(center, kAXFocusedWindowAttribute)
         var banners: [VisibleBanner] = []
         for window in windows {
+            guard canRead else { return nil }
             // The open, focused Notification Center panel contains historical notifications.
             if let focusedWindow, CFEqual(focusedWindow, window) { continue }
             guard let bounds = rect(window), screens.contains(where: { $0.intersects(bounds) }) else { continue }
@@ -188,10 +233,10 @@ private enum NotificationBannerReader {
                 banners.append(VisibleBanner(element: CFHash(node), text: text, notificationID: id))
             }
         }
-        return banners
+        return canRead ? banners : nil
     }
 
-    private static func readText(_ element: AXUIElement) -> BannerText? {
+    private func readText(_ element: AXUIElement) -> BannerText? {
         let stacking = string(element, "AXStackingIdentifier")
         let summary = string(element, "AXAttributedDescription") ?? string(element, kAXDescriptionAttribute) ?? ""
         var labels: [String: String] = [:]
@@ -201,7 +246,9 @@ private enum NotificationBannerReader {
         let installedName = BannerText.bundleID(in: stacking).flatMap { id in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { $0.deletingPathExtension().lastPathComponent }
         }
-        return BannerText(summary: summary, labels: labels, stackingID: stacking, installedName: installedName)
+        var text = BannerText(summary: summary, labels: labels, stackingID: stacking, installedName: installedName)
+        text?.resolveRunningAppIfNeeded()
+        return text
     }
 }
 
@@ -209,7 +256,7 @@ private enum NotificationBannerReader {
     @Published private(set) var enabled: Bool
     @Published private(set) var status: String
     @Published private(set) var latest: AppNotice?
-    var hasAccess: Bool { AXIsProcessTrusted() }
+    @Published private(set) var hasAccess = false
     var onNotice: ((AppNotice) -> Void)?
     var onClear: (() -> Void)?
 
@@ -217,8 +264,12 @@ private enum NotificationBannerReader {
     private let setting = "MirrorVisibleAppBanners"
     private var arrivals = BannerArrivals()
     private var reader: Task<Void, Never>?
+    private var wantsPolling = false
+    private var suspended = false
+    private let read: @Sendable () -> BannerObservation
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, read: @escaping @Sendable () -> BannerObservation = { BannerObservation.read() }) {
+        self.read = read
         self.defaults = defaults
         let shouldListen = defaults.bool(forKey: setting)
         enabled = shouldListen
@@ -226,29 +277,59 @@ private enum NotificationBannerReader {
     }
 
     func start() {
-        guard enabled, reader == nil else { return }
-        reader = Task { [weak self] in
+        wantsPolling = true
+        startIfNeeded()
+    }
+
+    private func startIfNeeded() {
+        guard wantsPolling, enabled, !suspended, reader == nil else { return }
+        let read = self.read
+        reader = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
-                await self?.refresh()
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let observation = read()
+                guard let self else { return }
+                await self.apply(observation)
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
             }
+            await self?.readerStopped()
         }
     }
 
-    func stop() {
-        reader?.cancel()
+    private func readerStopped() {
         reader = nil
+        // If wake arrived during an outstanding AX call, resume once that call returns.
+        startIfNeeded()
+    }
+
+    func suspend() {
+        suspended = true
+        pausePolling()
+    }
+
+    func resume() {
+        suspended = false
+        startIfNeeded()
+    }
+
+    func stop() {
+        wantsPolling = false
+        pausePolling()
+    }
+
+    private func pausePolling() {
+        reader?.cancel()
         clear()
-        status = enabled ? "Paused" : "Off"
+        updateStatus(enabled ? "Paused" : "Off")
     }
 
     func connect() {
         enabled = true
         defaults.set(true, forKey: setting)
         if !hasAccess {
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
-            status = "Allow Notch in Privacy & Security → Accessibility"
+            Task.detached(priority: .userInitiated) {
+                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            }
         }
         start()
     }
@@ -264,28 +345,32 @@ private enum NotificationBannerReader {
         if latest != nil { latest = nil; onClear?() }
     }
 
-    private func refresh() async {
-        guard hasAccess else { clear(); updateStatus("Allow Notch in Privacy & Security → Accessibility"); return }
-        guard NotificationBannerReader.sessionVisible else { clear(); updateStatus("Paused while the screen is locked"); return }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first else {
-            updateStatus("Waiting for Notification Center"); return
-        }
-        if app.isActive {
+    private func apply(_ observation: BannerObservation) {
+        guard !Task.isCancelled, wantsPolling, enabled, !suspended else { return }
+        if hasAccess != observation.hasAccess { hasAccess = observation.hasAccess }
+        let visible: [VisibleBanner]
+        switch observation {
+        case .accessNeeded:
+            clear()
+            updateStatus("Allow Notch in Privacy & Security → Accessibility")
+            return
+        case .locked:
+            clear()
+            updateStatus("Paused while the screen is locked")
+            return
+        case .unavailable:
+            updateStatus("Waiting for Notification Center")
+            return
+        case .centerOpen:
             arrivals = BannerArrivals()
             updateStatus("Paused while Notification Center is open")
             return
+        case .visible(let banners):
+            visible = banners
         }
-        let screens = NSScreen.screens.compactMap { screen in
-            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayBounds($0.uint32Value) }
-        }
-        let pid = app.processIdentifier
-        let visible = await Task.detached(priority: .utility) { NotificationBannerReader.visible(pid: pid, screens: screens) }.value
-        guard !Task.isCancelled, enabled, hasAccess, NotificationBannerReader.sessionVisible else { return }
-        guard let visible else { updateStatus("Waiting for Notification Center"); return }
         updateStatus("Listening for visible banners")
         for text in arrivals.update(visible) {
-            let runningID = NSWorkspace.shared.runningApplications.first { $0.localizedName?.caseInsensitiveCompare(text.appName) == .orderedSame }?.bundleIdentifier
-            let notice = AppNotice(appName: text.appName, title: text.title, body: text.body, receivedAt: Date(), bundleIdentifier: text.bundleIdentifier ?? runningID)
+            let notice = AppNotice(appName: text.appName, title: text.title, body: text.body, receivedAt: Date(), bundleIdentifier: text.bundleIdentifier)
             guard notice.bundleIdentifier != Bundle.main.bundleIdentifier || notice.bundleIdentifier == nil else { continue }
             latest = notice
             onNotice?(notice)

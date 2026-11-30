@@ -125,3 +125,53 @@ private final class MediaFixture: @unchecked Sendable {
     #expect(await eventually { !media.busy })
     #expect(media.nowPlaying?.isPlaying == true && media.nowPlaying?.title == "Next track")
 }
+
+@Test @MainActor func sleepDiscardsUnansweredControlAndRestoresPlayerAfterWake() async {
+    let gate = DispatchSemaphore(value: 0)
+    let lock = NSLock()
+    var waiting = false, finished = false, sent = false
+    let client = MediaPlayerClient(running: { $0 == .spotify ? 101 : nil }, installed: { _ in nil },
+        access: { _, ask in
+            if ask {
+                lock.withLock { waiting = true }
+                _ = gate.wait(timeout: .now() + 5)
+                lock.withLock { finished = true }
+            }
+            return .allowed
+        }, read: { player, _ in MediaTrack(player: player, title: "After wake", artist: "", isPlaying: true) },
+        send: { _, _, _ in lock.withLock { sent = true } })
+    let media = MediaController(client: client, observe: false)
+    media.control(.pause, in: .spotify)
+    #expect(await eventually { lock.withLock { waiting } })
+    media.suspend()
+    media.receive(["Player State": "Playing", "Name": "Old broadcast"], from: .spotify)
+    #expect(!media.busy && media.nowPlaying == nil)
+    media.resume()
+    #expect(await eventually { media.nowPlaying?.title == "After wake" })
+    gate.signal()
+    #expect(await eventually { lock.withLock { finished } })
+    #expect(!media.busy && media.isPlaying)
+    #expect(lock.withLock { !sent })
+}
+
+@Test @MainActor func rapidWakeCyclesCoalesceUnansweredPlayerReadsAndRefreshOnce() async {
+    let gate = DispatchSemaphore(value: 0)
+    let lock = NSLock()
+    var count = 0
+    let client = MediaPlayerClient(running: { $0 == .spotify ? 101 : nil }, installed: { _ in nil },
+        access: { _, _ in .allowed }, read: { player, _ in
+            let first = lock.withLock { count += 1; return count == 1 }
+            if first { _ = gate.wait(timeout: .now() + 5) }
+            return .init(player: player, title: first ? "Before" : "After", artist: "", isPlaying: true)
+        }, send: { _, _, _ in })
+    let media = MediaController(client: client, observe: false)
+    media.refresh()
+    #expect(await eventually { lock.withLock { count == 1 } })
+    for _ in 0..<40 { media.suspend(); media.resume() }
+    await Task.yield()
+    #expect(lock.withLock { count == 1 })
+    #expect(media.nowPlaying == nil)
+    gate.signal()
+    #expect(await eventually { media.nowPlaying?.title == "After" })
+    #expect(lock.withLock { count == 2 })
+}

@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import os
 
 @MainActor
 final class TurnbellDelegate: NSObject, NSApplicationDelegate {
@@ -18,6 +19,8 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     private var appQueue: [DesktopReminder] = []
     private var displayedApp: DesktopReminder?
     private var dismissal: DispatchWorkItem?
+    private var lifecycle: WorkspaceLifecycle?
+    private let log = Logger(subsystem: "com.g4nesh.Turnbell", category: "Workspace")
     private var visible: Display = .hidden
     private let connections = ConnectionsController()
     private lazy var panel = NotchPanelController(
@@ -39,6 +42,9 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         refreshIcon()
+        lifecycle = WorkspaceLifecycle(center: NSWorkspace.shared.notificationCenter) { [weak self] suspended in
+            self?.workspaceChanged(suspended: suspended)
+        }
         panel.setEnabled(enabled)
         monitor = InboxMonitor(store: .applicationStore) { [weak self] result, initial in
             DispatchQueue.main.async { self?.received(result, initial: initial) }
@@ -66,6 +72,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         if enabled { DesktopApps.notices.start() }
         CalendarIntegration.shared.start()
         ChromeYouTubeSetup.shared.restore()
+        ResponsivenessProbe.startIfRequested()
         // Login launches stay quiet. A deliberate launch opens the panel immediately.
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)
         let checkOnLaunch = CommandLine.arguments.contains("--check")
@@ -92,6 +99,33 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         } else if !checkOnLaunch, launchReason?.enumCodeValue != keyAELaunchedAsLogInItem,
                   !CommandLine.arguments.contains("--background") {
             openNotch()
+        }
+    }
+
+    private func workspaceChanged(suspended: Bool) {
+        if suspended {
+            dismissal?.cancel()
+            dismissal = nil
+            waiting.removeAll()
+            appQueue.removeAll()
+            displayedApp = nil
+            visible = .hidden
+            panel.suspend()
+            MediaController.shared.suspend()
+            SystemAudio.shared.suspend()
+            DesktopApps.notices.suspend()
+            CalendarIntegration.shared.suspend()
+            log.info("Suspended for display, session or system sleep")
+        } else {
+            SystemAudio.shared.resume()
+            MediaController.shared.resume()
+            CalendarIntegration.shared.resume()
+            DesktopApps.notices.resume()
+            panel.resume()
+            monitor?.rescan()
+            activityMonitor?.start()
+            codexMonitor?.rescan()
+            log.info("Resumed workspace and requested fresh device, display and session state")
         }
     }
 
@@ -150,7 +184,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         connections.acknowledge(result.checks)
         if visible == .activity {
             panel.updateHistory(history)
-        } else if !initial && enabled && !paused {
+        } else if !initial && enabled && !paused && lifecycle?.isSuspended != true {
             let cutoff = Date().addingTimeInterval(-90)
             waiting.append(contentsOf: result.arrivals.filter { $0.finishedAt >= cutoff && ($0.source != .codex || codexEnabled) })
             showNext()
@@ -158,7 +192,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showNext() {
-        guard visible == .hidden, enabled, !paused else { return }
+        guard visible == .hidden, enabled, !paused, lifecycle?.isSuspended != true else { return }
         if !waiting.isEmpty {
             present(waiting.removeFirst())
             return
@@ -173,7 +207,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func receive(_ reminder: DesktopReminder) {
-        guard enabled, !paused, visible != .activity, reminder.validUntil > Date() else { return }
+        guard enabled, !paused, lifecycle?.isSuspended != true, visible != .activity, reminder.validUntil > Date() else { return }
         appQueue.removeAll { $0.id == reminder.id || $0.validUntil <= Date() }
         appQueue.append(reminder)
         if appQueue.count > 4 { appQueue.removeFirst(appQueue.count - 4) }
@@ -192,6 +226,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func present(_ event: CompletionEvent) {
+        guard enabled, lifecycle?.isSuspended != true else { return }
         dismissal?.cancel()
         visible = .completion
         panel.showCompletion(event)
@@ -222,7 +257,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showActivity(fullHeight: Bool) {
-        guard enabled else { return }
+        guard enabled, lifecycle?.isSuspended != true else { return }
         dismissal?.cancel()
         dismissal = nil
         waiting.removeAll()
@@ -234,6 +269,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openNotch() {
+        lifecycle?.userDidOpen()
         if !enabled { setEnabled(true) }
         showActivity(fullHeight: true)
     }
@@ -246,7 +282,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         dismiss(clearQueue: true)
         syncDiagnostics()
         connections.show { [weak self] source in
-            guard let self else { return }
+            guard let self, self.lifecycle?.isSuspended != true else { return }
             if !self.enabled { self.setEnabled(true) }
             self.present(.preview(source))
         }

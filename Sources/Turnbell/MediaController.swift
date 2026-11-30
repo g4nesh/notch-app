@@ -25,9 +25,13 @@ final class MediaController: ObservableObject {
     private var tracks: [MediaTrack] = [] // Most recently changed first; playing takes priority over paused.
     private var versions: [MediaPlayer: UInt] = [:]
     private var processes: [MediaPlayer: pid_t] = [:]
-    private var reading: [MediaPlayer: UUID] = [:]
+    private var reading: [MediaPlayer: (request: UUID, pid: pid_t)] = [:]
+    private var readGeneration = 0
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
     private var outputSubscription: AnyCancellable?
+    private var suspended = false
+    private var commandRequest: UUID?
+    private var commandTask: Task<(MediaAccess, String?), Never>?
 
     init(client: MediaPlayerClient = .system, observe: Bool = true) {
         self.client = client
@@ -41,11 +45,10 @@ final class MediaController: ObservableObject {
                 tokens.append((broadcasts, token))
             }
             let workspace = NSWorkspace.shared.notificationCenter
-            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
-                         NSWorkspace.didWakeNotification] {
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
                 let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                     let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                    if name == NSWorkspace.didWakeNotification || MediaPlayer(rawValue: app?.bundleIdentifier ?? "") != nil {
+                    if MediaPlayer(rawValue: app?.bundleIdentifier ?? "") != nil {
                         MainActor.assumeIsolated { self?.refresh() }
                     }
                 }
@@ -54,7 +57,7 @@ final class MediaController: ObservableObject {
             refresh()
             let audio = SystemAudio.shared
             previousOutputs = audio.outputPlayers
-            outputSubscription = audio.$outputPlayers.dropFirst().sink { [weak self] players in
+            outputSubscription = audio.$state.map(\.outputPlayers).removeDuplicates().dropFirst().sink { [weak self] players in
                 self?.outputChanged(players)
             }
         }
@@ -71,13 +74,39 @@ final class MediaController: ObservableObject {
 
     deinit { for (center, token) in tokens { center.removeObserver(token) } }
 
+    func suspend() {
+        guard !suspended else { return }
+        suspended = true
+        commandTask?.cancel()
+        commandTask = nil
+        commandRequest = nil
+        // Keep an outstanding probe's slot until its call actually returns. A slow
+        // player can otherwise accumulate a new Apple Event on every lid cycle.
+        readGeneration &+= 1
+        processes.removeAll()
+        tracks.removeAll()
+        inactivePlayers.removeAll()
+        endedOutputs.removeAll()
+        previousOutputs.removeAll()
+        nowPlaying = nil
+        running = []
+        busy = false
+        error = nil
+    }
+
+    func resume() {
+        guard suspended else { return }
+        suspended = false
+        refresh()
+    }
+
     func compactPlayer(outputPlayers: Set<MediaPlayer>) -> MediaPlayer? {
         if let current = nowPlaying, current.isPlaying, !endedOutputs.contains(current.player) { return current.player }
         return MediaPlayer.allCases.first { outputPlayers.contains($0) && !inactivePlayers.contains($0) }
     }
 
     func outputChanged(_ outputs: Set<MediaPlayer>) {
-        guard outputs != previousOutputs else { return }
+        guard !suspended, outputs != previousOutputs else { return }
         // A pause suppresses a stream left running, but a genuinely reopened
         // stream is fresh evidence when a player's resume broadcast is late.
         let inactive = inactivePlayers.subtracting(endedOutputs.intersection(outputs))
@@ -89,6 +118,7 @@ final class MediaController: ObservableObject {
     }
 
     func refresh() {
+        guard !suspended else { return }
         var available: [MediaPlayer] = []
         for player in MediaPlayer.allCases {
             let pid = client.running(player)
@@ -97,20 +127,22 @@ final class MediaController: ObservableObject {
                 if endedOutputs.contains(player) { endedOutputs.remove(player) }
                 versions[player, default: 0] &+= 1
                 permissions[player] = nil
-                reading[player] = nil
+                if reading[player]?.pid != pid { reading[player] = nil }
                 update(nil, for: player, observed: false)
             }
             guard let pid else { continue }
             available.append(player)
             guard !busy, reading[player] == nil else { continue }
             let request = UUID()
-            reading[player] = request
+            reading[player] = (request, pid)
+            let generation = readGeneration
             let version = versions[player, default: 0]
             Task {
                 let (access, track, didRead) = await Self.snapshot(client, player, pid, requestAccess: false)
-                guard reading[player] == request else { return }
+                guard reading[player]?.request == request else { return }
                 reading[player] = nil
-                guard client.running(player) == pid else { return }
+                guard !suspended else { return }
+                guard readGeneration == generation, client.running(player) == pid else { refresh(); return }
                 if permissions[player] != access { permissions[player] = access }
                 // A newer song broadcast wins over an earlier metadata query.
                 if didRead, versions[player, default: 0] == version { update(track, for: player) }
@@ -121,7 +153,7 @@ final class MediaController: ObservableObject {
 
     // Public player notifications deliver track changes even before the user grants control permission.
     func receive(_ info: [AnyHashable: Any], from player: MediaPlayer) {
-        guard let pid = client.running(player), let state = (info["Player State"] as? String)?.lowercased() else { return }
+        guard !suspended, let pid = client.running(player), let state = (info["Player State"] as? String)?.lowercased() else { return }
         if processes[player] != pid { refresh() }
         versions[player, default: 0] &+= 1
         switch state {
@@ -163,24 +195,32 @@ final class MediaController: ObservableObject {
     func control(_ command: MediaCommand, in player: MediaPlayer) { perform(command, in: player) }
 
     private func perform(_ command: MediaCommand?, in player: MediaPlayer) {
-        guard !busy, let pid = client.running(player) else { refresh(); return }
+        guard !suspended, !busy, let pid = client.running(player) else { refresh(); return }
         busy = true
         reading[player] = nil
         error = nil
         versions[player, default: 0] &+= 1
         let version = versions[player]
         let client = self.client
+        let request = UUID()
+        commandRequest = request
+        let task = Task.detached(priority: .userInitiated) { () -> (MediaAccess, String?) in
+            guard !Task.isCancelled else { return (.unavailable, nil) }
+            let access = client.access(pid, true)
+            guard access == .allowed, !Task.isCancelled else { return (access, nil) }
+            do {
+                if let command { try client.send(player, pid, command) }
+                return (access, nil)
+            } catch {
+                return (access, "\(player.name) couldn’t complete the playback command.")
+            }
+        }
+        commandTask = task
         Task {
-            let (access, result) = await Task.detached(priority: .userInitiated) { () -> (MediaAccess, String?) in
-                let access = client.access(pid, true)
-                guard access == .allowed else { return (access, nil) }
-                do {
-                    if let command { try client.send(player, pid, command) }
-                    return (access, nil)
-                } catch {
-                    return (access, "\(player.name) couldn’t complete the playback command.")
-                }
-            }.value
+            let (access, result) = await task.value
+            guard commandRequest == request else { return }
+            commandRequest = nil
+            commandTask = nil
             busy = false
             guard client.running(player) == pid else { refresh(); return }
             permissions[player] = access

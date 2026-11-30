@@ -39,6 +39,19 @@ enum NotchCalendarAccess { case undetermined, readable, writeOnly, denied, restr
 private actor CalendarReader {
     private lazy var store = EKEventStore()
 
+    func access() -> NotchCalendarAccess {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14, *) {
+            if status == .fullAccess { return .readable }
+            if status == .writeOnly { return .writeOnly }
+        } else if status == .authorized { return .readable }
+        switch status {
+        case .notDetermined: return .undetermined
+        case .denied: return .denied
+        default: return .restricted
+        }
+    }
+
     func request() async throws -> Bool {
         if #available(macOS 14, *) {
             return try await store.requestFullAccessToEvents()
@@ -65,24 +78,13 @@ private actor CalendarReader {
 }
 
 struct NotchCalendarClient {
-    var access: () -> NotchCalendarAccess
+    var access: () async -> NotchCalendarAccess
     var request: () async throws -> Bool
     var snapshot: (Date) async -> (Int, [NotchCalendarEvent])
 
     static let system: Self = {
         let reader = CalendarReader()
-        return Self(access: {
-            let status = EKEventStore.authorizationStatus(for: .event)
-            if #available(macOS 14, *) {
-                if status == .fullAccess { return .readable }
-                if status == .writeOnly { return .writeOnly }
-            } else if status == .authorized { return .readable }
-            switch status {
-            case .notDetermined: return .undetermined
-            case .denied: return .denied
-            default: return .restricted
-            }
-        }, request: { try await reader.request() }, snapshot: { await reader.snapshot(at: $0) })
+        return Self(access: { await reader.access() }, request: { try await reader.request() }, snapshot: { await reader.snapshot(at: $0) })
     }()
 }
 
@@ -104,7 +106,9 @@ final class CalendarIntegration: ObservableObject {
     private var readTask: Task<Void, Never>?
     private var pendingRefresh = false
     private var requesting = false
+    private var suspended = false
     private var generation = 0
+    private var connectionAfterWake: (() -> Void)?
     private static let enabledKey = "calendarEventsEnabled"
     private static let reminderKey = "calendarReminderOccurrences"
 
@@ -117,9 +121,8 @@ final class CalendarIntegration: ObservableObject {
 
     func start() {
         guard observerTokens.isEmpty else { return }
-        for (center, name) in [(NotificationCenter.default, .EKEventStoreChanged),
-                               (NotificationCenter.default, NSApplication.didBecomeActiveNotification),
-                               (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification)] {
+        let center = NotificationCenter.default
+        for name in [Notification.Name.EKEventStoreChanged, NSApplication.didBecomeActiveNotification] {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }
@@ -129,30 +132,42 @@ final class CalendarIntegration: ObservableObject {
     }
 
     func connect(then finish: (() -> Void)? = nil) {
-        guard !requesting else { return }
+        guard !requesting, !suspended else { return }
         enabled = true
         defaults.set(true, forKey: Self.enabledKey)
-        switch client.access() {
-        case .readable, .restricted: refresh(); finish?()
-        case .denied, .writeOnly:
-            refresh()
-            openSettings("com.apple.preference.security?Privacy_Calendars")
-            finish?()
-        case .undetermined:
-            requesting = true
-            statusText = "Waiting for Calendar access…"
-            actionTitle = nil
-            let ticket = generation
-            Task {
-                var errorMessage: String?
+        requesting = true
+        let ticket = generation
+        Task {
+            // Authorization can require IPC to TCC, including while macOS is restoring services.
+            let permission = await client.access()
+            guard ticket == generation else { return }
+            if suspended {
+                requesting = false
+                connectionAfterWake = { [weak self] in self?.connect(then: finish) }
+                return
+            }
+            var errorMessage: String?
+            switch permission {
+            case .readable, .restricted: break
+            case .denied, .writeOnly:
+                openSettings("com.apple.preference.security?Privacy_Calendars")
+            case .undetermined:
+                updateStatus("Waiting for Calendar access…", action: nil)
                 do { _ = try await client.request() }
                 catch { errorMessage = error.localizedDescription }
-                guard ticket == generation else { return }
-                requesting = false
-                refresh()
-                if let errorMessage, client.access() == .undetermined { statusText = errorMessage }
-                finish?()
             }
+            guard ticket == generation else { return }
+            requesting = false
+            if suspended {
+                connectionAfterWake = finish
+                return
+            }
+            if let errorMessage {
+                updateStatus(errorMessage, action: "Allow access")
+            } else {
+                refresh()
+            }
+            finish?()
         }
     }
 
@@ -162,47 +177,54 @@ final class CalendarIntegration: ObservableObject {
         defaults.set(false, forKey: Self.enabledKey)
         generation += 1
         requesting = false
-        refresh()
+        connectionAfterWake = nil
+        invalidateReads()
+        if !upcoming.isEmpty { upcoming = [] }
+        updateStatus("Connect to see events from your Mac’s calendars.", action: "Connect")
         onClear?()
     }
 
+    func suspend() {
+        guard !suspended else { return }
+        suspended = true
+        invalidateReads()
+    }
+
+    func resume() {
+        guard suspended else { return }
+        suspended = false
+        let finish = connectionAfterWake
+        connectionAfterWake = nil
+        finish?()
+        refresh()
+    }
+
+    private func invalidateReads() {
+        readTask?.cancel()
+        pendingRefresh = false
+        timer?.invalidate()
+        timer = nil
+    }
+
     func refresh() {
-        guard !requesting else { return }
-        let access = enabled ? client.access() : nil
-        guard access == .readable else {
-            let lostCalendarAccess = enabled && (timer != nil || !upcoming.isEmpty)
-            readTask?.cancel()
-            readTask = nil
-            pendingRefresh = false
-            timer?.invalidate()
-            timer = nil
-            if !upcoming.isEmpty { upcoming = [] }
-            switch access {
-            case .none: updateStatus("Connect to see events from your Mac’s calendars.", action: "Connect")
-            case .denied: updateStatus("Calendar access is off in System Settings.", action: "Open Settings")
-            case .restricted: updateStatus("Calendar access is restricted on this Mac.", action: nil)
-            case .writeOnly: updateStatus("Allow full Calendar access to read upcoming events.", action: "Open Settings")
-            default: updateStatus("Allow Calendar access to see upcoming events.", action: "Allow access")
-            }
-            if lostCalendarAccess { onClear?() }
-            return
-        }
-        if timer == nil {
-            let tick = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
-            tick.fireDate = Date(timeIntervalSinceNow: 60)
-            tick.tolerance = 3
-            RunLoop.main.add(tick, forMode: .common)
-            timer = tick
-        }
+        guard enabled, !requesting, !suspended else { return }
         guard readTask == nil else { pendingRefresh = true; return }
         let started = clock()
         readTask = Task {
+            defer {
+                readTask = nil
+                if pendingRefresh { pendingRefresh = false; refresh() }
+            }
+            guard !Task.isCancelled else { return }
+            let access = await client.access()
+            guard !Task.isCancelled else { return }
+            guard access == .readable else { accessUnavailable(access); return }
+            scheduleRefresh()
             let (count, events) = await client.snapshot(started)
             guard !Task.isCancelled else { return }
-            readTask = nil
-            guard enabled, client.access() == .readable else { refresh(); return }
+            let currentAccess = await client.access()
+            guard !Task.isCancelled else { return }
+            guard currentAccess == .readable else { accessUnavailable(currentAccess); return }
             let now = clock()
             var seen = Set<String>()
             let sorted = events.sorted { ($0.start, $0.title, $0.calendarItemID) < ($1.start, $1.title, $1.calendarItemID) }
@@ -217,8 +239,32 @@ final class CalendarIntegration: ObservableObject {
                 updateStatus("Reading \(sources).", action: nil)
             }
             sendReminders(at: now)
-            if pendingRefresh { pendingRefresh = false; refresh() }
         }
+    }
+
+    private func scheduleRefresh() {
+        guard timer == nil else { return }
+        let tick = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        tick.fireDate = Date(timeIntervalSinceNow: 60)
+        tick.tolerance = 3
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
+    }
+
+    private func accessUnavailable(_ access: NotchCalendarAccess) {
+        let lostAccess = timer != nil || !upcoming.isEmpty
+        timer?.invalidate()
+        timer = nil
+        if !upcoming.isEmpty { upcoming = [] }
+        switch access {
+        case .denied: updateStatus("Calendar access is off in System Settings.", action: "Open Settings")
+        case .restricted: updateStatus("Calendar access is restricted on this Mac.", action: nil)
+        case .writeOnly: updateStatus("Allow full Calendar access to read upcoming events.", action: "Open Settings")
+        default: updateStatus("Allow Calendar access to see upcoming events.", action: "Allow access")
+        }
+        if lostAccess { onClear?() }
     }
 
     private func sendReminders(at now: Date) {

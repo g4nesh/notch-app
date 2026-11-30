@@ -88,6 +88,8 @@ final class CodexSessionMonitor {
         }
     }
 
+    func rescan() { queue.async { [weak self] in self?.refresh() } }
+
     private static func close(_ stream: FSEventStreamRef) {
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)

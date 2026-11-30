@@ -11,7 +11,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "NotchCore"),
-        .executableTarget(name: "Turnbell", dependencies: ["NotchCore"]),
+        .target(name: "AudioListener"),
+        .executableTarget(name: "Turnbell", dependencies: ["NotchCore", "AudioListener"]),
         .executableTarget(name: "TurnbellHook", dependencies: ["NotchCore"], path: "Integrations/Bridge"),
         .executableTarget(name: "ChromeBridge", dependencies: ["NotchCore"], path: "Integrations/ChromeBridge"),
         .testTarget(name: "TurnbellTests", dependencies: ["Turnbell"])

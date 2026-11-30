@@ -15,6 +15,7 @@ Download the universal app from the [latest release](https://github.com/g4nesh/n
 - **Sound** shows the current song and artist from Spotify or Apple Music, with previous, play/pause, and next controls. macOS may ask to let the notch control the player the first time you connect. Click the player icon or bars to open Sound. When playback pauses or stops, the bars settle and the wings start retracting as soon as the player or macOS reports the change. If another app is still playing, its icon takes over. On macOS 14.2 or later Chrome, ChatGPT and other identifiable audio apps appear with their own icons. Open Sound to see simultaneous sources. Connect YouTube in Chrome for immediate pause and resume updates on macOS 14.2 or later. Other browser sources follow the lifetime of their macOS audio stream. Unidentified output uses a speaker icon. With Reduce Motion enabled the playback bars stay still. The output row controls the current device’s volume and mute when the hardware supports them.
 - **Apps** (the bell) shows upcoming calendar events and the latest visible app banner. Its shortcuts open ChatGPT Dots, Messages, and Google Calendar. In settings, paste a conversation link from Squire to open that Dot directly.
 - **Shelf** holds files for later. Drag files from Finder to the notch, or use **Choose files**. Drag an item out, reveal it in Finder, or remove its reference with the × button. The shelf persists across launches.
+- Closing the lid or switching away from your macOS session hides the panel. When you return, it checks the current display and audio output, reopens in its compact state and refreshes agent activity. A draft in a finished turn is still there when you reopen it.
 - The battery indicator shows the Mac’s own charge level. The panel respects Reduce Motion and keeps keyboard focus in your current app when opened by hovering.
 
 ## Connections and verification
@@ -72,6 +73,8 @@ node --test Integrations/test_chrome_extension.js
 /usr/bin/python3 Integrations/test_bridge.py dist/Notch.app/Contents/Helpers/turnbell-hook
 open dist/Notch.app
 ```
+
+To measure the installed app after a fresh launch, run `open -g --stdout /tmp/notch-latency.jsonl -a Notch --args --background --measure-responsiveness`. For 30 seconds it writes timestamped main-thread response times to that file, then continues running normally. You can hover, open settings or connect a device during the measurement.
 
 ## Credits
 

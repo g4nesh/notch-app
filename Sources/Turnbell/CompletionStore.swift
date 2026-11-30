@@ -185,7 +185,13 @@ final class InboxMonitor {
     }
 
     func start() {
-        queue.async { [self] in connect() }
+        rescan()
+    }
+
+    func rescan() {
+        queue.async { [self] in
+            if watcher == nil { connect() } else { scan() }
+        }
     }
 
     func ingest(_ events: [CompletionEvent], historical: Set<UUID>) {

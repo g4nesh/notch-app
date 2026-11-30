@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Turnbell
 
-@Test @MainActor func shelfRestoresReferencesAndForgetsOnlyItsOwnEntry() throws {
+@Test @MainActor func shelfRestoresReferencesAndForgetsOnlyItsOwnEntry() async throws {
     let suite = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -14,7 +14,9 @@ import Testing
     let url = directory.appendingPathComponent("Notes.txt")
     try Data("original".utf8).write(to: url)
     let shelf = FileShelf(defaults: defaults)
-    shelf.add([url, url, directory.appendingPathComponent("nonexistent"), URL(string: "https://example.com")!])
+    async let first: Void = shelf.add([url, url, directory.appendingPathComponent("nonexistent"), URL(string: "https://example.com")!])
+    async let simultaneous: Void = shelf.add([url])
+    _ = await (first, simultaneous)
     #expect(shelf.items.count == 1)
     let reopened = FileShelf(defaults: defaults)
     let item = try #require(reopened.items.first)

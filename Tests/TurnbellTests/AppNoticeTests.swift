@@ -61,3 +61,52 @@ import Testing
     #expect(arrivals.update([VisibleBanner(element: 4, text: text, notificationID: firstID),
                             VisibleBanner(element: 5, text: text, notificationID: secondID)]) == [text])
 }
+
+private final class SlowBannerReader: @unchecked Sendable {
+    let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var reads = 0
+    private var onMain = false
+
+    var count: Int { lock.withLock { reads } }
+    var touchedMain: Bool { lock.withLock { onMain } }
+
+    func read() -> BannerObservation {
+        let first = lock.withLock {
+            reads += 1
+            onMain = onMain || Thread.isMainThread
+            return reads == 1
+        }
+        if first {
+            _ = release.wait(timeout: .now() + 4)
+            return .accessNeeded
+        }
+        return .visible([])
+    }
+}
+
+@Test @MainActor func slowNotificationCenterDoesNotBlockWakeOrPublishCanceledRead() async throws {
+    let suite = "notch.banners.wake." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(true, forKey: "MirrorVisibleAppBanners")
+    let probe = SlowBannerReader()
+    let monitor = AppNoticeMonitor(defaults: defaults) { probe.read() }
+    defer { monitor.stop(); probe.release.signal() }
+    var status = [String]()
+    let observation = monitor.$status.sink { status.append($0) }
+    defer { observation.cancel() }
+    monitor.start()
+    for _ in 0..<500 where probe.count == 0 { try await Task.sleep(nanoseconds: 2_000_000) }
+    for _ in 0..<20 { monitor.suspend(); monitor.resume() }
+    #expect(probe.count == 1 && !probe.touchedMain)
+    probe.release.signal()
+    for _ in 0..<500 where monitor.status != "Listening for visible banners" { try await Task.sleep(nanoseconds: 2_000_000) }
+    #expect(probe.count == 2 && monitor.hasAccess)
+    #expect(!status.contains("Allow Notch in Privacy & Security → Accessibility"))
+    monitor.stop()
+    monitor.suspend()
+    monitor.resume()
+    await Task.yield()
+    #expect(probe.count == 2 && monitor.status == "Paused")
+}

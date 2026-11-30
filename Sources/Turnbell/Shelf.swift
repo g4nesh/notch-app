@@ -27,17 +27,22 @@ final class FileShelf: ObservableObject {
         items = defaults.data(forKey: "shelfFiles").flatMap { try? JSONDecoder().decode([ShelfFile].self, from: $0) } ?? []
     }
 
-    func add(_ urls: [URL]) {
-        var paths = Set(items.map { $0.url.standardizedFileURL.path })
-        var additions: [ShelfFile] = []
-        for url in urls where url.isFileURL {
-            let path = url.standardizedFileURL
-            guard FileManager.default.fileExists(atPath: path.path),
-                  paths.insert(path.path).inserted else { continue }
-            additions.append(ShelfFile(id: UUID(), location: path,
-                bookmark: try? path.bookmarkData(options: .minimalBookmark,
-                                                includingResourceValuesForKeys: nil, relativeTo: nil)))
-        }
+    func add(_ urls: [URL]) async {
+        let snapshot = items
+        let (resolved, candidates) = await Task.detached(priority: .utility) {
+            let resolved = Dictionary(snapshot.map { ($0.id, $0.url.standardizedFileURL.path) },
+                                      uniquingKeysWith: { first, _ in first })
+            let candidates = urls.filter(\.isFileURL).compactMap { url -> ShelfFile? in
+                let path = url.standardizedFileURL
+                guard FileManager.default.fileExists(atPath: path.path) else { return nil }
+                return ShelfFile(id: UUID(), location: path, bookmark: try? path.bookmarkData(
+                    options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil))
+            }
+            return (resolved, candidates)
+        }.value
+        // A simultaneous drop or removal can change the shelf while a volume is being resolved.
+        var paths = Set(items.map { resolved[$0.id] ?? $0.location.path })
+        let additions = candidates.filter { paths.insert($0.location.path).inserted }
         guard !additions.isEmpty else { return }
         items.insert(contentsOf: additions, at: 0)
         save()
@@ -80,7 +85,7 @@ struct FileShelfView: View {
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(shelf.items) { item in row(item) }
+                        ForEach(shelf.items) { item in ShelfRow(item: item) { shelf.forget(item) } }
                     }
                 }
             }
@@ -95,27 +100,6 @@ struct FileShelfView: View {
         .onDrop(of: [.fileURL], isTargeted: $targeted, perform: Self.receiveDrop)
     }
 
-    private func row(_ item: ShelfFile) -> some View {
-        let url = item.url
-        let available = FileManager.default.fileExists(atPath: url.path)
-        return HStack(spacing: 9) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable().scaledToFit().frame(width: 24, height: 24)
-            Text(url.lastPathComponent).font(.system(size: 12, weight: .medium))
-                .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 4)
-            Button {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            } label: { Image(systemName: "magnifyingglass") }
-                .disabled(!available).help("Reveal in Finder").accessibilityLabel("Reveal in Finder")
-            Button { shelf.forget(item) } label: { Image(systemName: "xmark") }
-                .help("Remove from shelf").accessibilityLabel("Remove from shelf")
-        }
-        .buttonStyle(.plain).padding(.horizontal, 3).frame(height: 31)
-        .opacity(available ? 1 : 0.55).contentShape(Rectangle())
-        .onDrag { NSItemProvider(object: url as NSURL) }
-    }
-
     static func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
         let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         for file in files {
@@ -123,7 +107,7 @@ struct FileShelfView: View {
                 let url: URL?
                 if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
                 else { url = item as? URL }
-                if let url { DispatchQueue.main.async { FileShelf.shared.add([url]) } }
+                if let url { Task { await FileShelf.shared.add([url]) } }
             }
         }
         return !files.isEmpty
@@ -136,9 +120,49 @@ struct FileShelfView: View {
         picker.prompt = "Add to Shelf"
         NSApp.activate(ignoringOtherApps: true)
         picker.begin { response in
-            if response == .OK { shelf.add(picker.urls) }
+            if response == .OK { Task { await shelf.add(picker.urls) } }
         }
     }
+}
+
+private struct ShelfRow: View {
+    let item: ShelfFile
+    let forget: () -> Void
+    @State private var file: (url: URL, available: Bool, icon: CGImage?)?
+    private var url: URL { file?.url ?? item.location }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Group {
+                if let icon = file?.icon { Image(decorative: icon, scale: 2).resizable() }
+                else { Image(systemName: "doc") }
+            }.scaledToFit().frame(width: 24, height: 24)
+            Text(url.lastPathComponent).font(.system(size: 12, weight: .medium))
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } label: { Image(systemName: "magnifyingglass") }
+                .disabled(file?.available != true).help("Reveal in Finder").accessibilityLabel("Reveal in Finder")
+            Button(action: forget, label: { Image(systemName: "xmark") })
+                .help("Remove from shelf").accessibilityLabel("Remove from shelf")
+        }
+        .buttonStyle(.plain).padding(.horizontal, 3).frame(height: 31)
+        .opacity(file?.available == false ? 0.55 : 1).contentShape(Rectangle())
+        .onDrag { NSItemProvider(object: url as NSURL) }
+        .task(id: item.id) {
+            let value = await Task.detached(priority: .utility) { [item] in
+                let resolved = item.url
+                var iconBounds = CGRect(x: 0, y: 0, width: 48, height: 48)
+                let icon = NSWorkspace.shared.icon(forFile: resolved.path)
+                    .cgImage(forProposedRect: &iconBounds, context: nil, hints: nil)
+                return (resolved, FileManager.default.fileExists(atPath: resolved.path),
+                        icon)
+            }.value
+            if !Task.isCancelled { file = value }
+        }
+    }
+
 }
 
 struct BatteryReading: Equatable {
@@ -163,9 +187,11 @@ struct BatteryReading: Equatable {
 }
 
 struct PowerIndicator: View {
+    @State private var power: BatteryReading?
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
-            if let power = BatteryReading.current() {
+        HStack {
+            if let power {
                 let level = min(100, 25 * Int((Double(power.percent) / 25).rounded()))
                 let symbol = power.charging ? "battery.100.bolt" : "battery.\(level)"
                 HStack(spacing: 4) {
@@ -177,6 +203,14 @@ struct PowerIndicator: View {
                 .fixedSize()
                 .help(power.charging ? "Battery charging" : (power.pluggedIn ? "Connected to power" : "On battery"))
                 .accessibilityLabel("Battery \(power.percent) percent")
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                let reading = await Task.detached(priority: .utility) { BatteryReading.current() }.value
+                guard !Task.isCancelled else { return }
+                power = reading
+                try? await Task.sleep(for: .seconds(30))
             }
         }
     }

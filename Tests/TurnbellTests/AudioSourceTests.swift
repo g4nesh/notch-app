@@ -48,6 +48,7 @@ import Testing
 @MainActor func nativeOutputStopsPromptly() async throws {
     guard #available(macOS 14.2, *) else { return }
     let audio = SystemAudio.shared
+    for _ in 0..<250 where !audio.hasOutput { try await Task.sleep(for: .milliseconds(10)) }
     try #require(audio.hasOutput, "An available audio output device is required.")
     let engine = AVAudioEngine()
     let source = AVAudioSourceNode { silence, _, _, data in

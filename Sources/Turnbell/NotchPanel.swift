@@ -319,6 +319,9 @@ final class NotchPanelController: NSObject {
     private var previousPointer: CGPoint?
     private var displays: [NSScreen] = []
     private var preferredScreen: NSScreen?
+    private let availableScreens: () -> [NSScreen]
+    private var screenUpdatePending = false
+    private var suspended = false
     private let onDismiss: () -> Void
     private let onShowActivity: (Bool) -> Void
     private let onSettings: () -> Void
@@ -332,7 +335,9 @@ final class NotchPanelController: NSObject {
 
     init(onDismiss: @escaping () -> Void, onShowActivity: @escaping (Bool) -> Void,
          onSettings: @escaping () -> Void, conversations: NotchConversationModel? = nil,
-         media: MediaController? = nil, audio: SystemAudio? = nil) {
+         media: MediaController? = nil, audio: SystemAudio? = nil,
+         availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens }) {
+        self.availableScreens = availableScreens
         self.conversations = conversations ?? NotchConversationModel()
         self.media = media ?? .shared
         self.audio = audio ?? .shared
@@ -362,7 +367,6 @@ final class NotchPanelController: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.updatePlayback() }
         updatePlayback()
-        screensChanged()
     }
 
     private func updatePlayback() {
@@ -385,26 +389,46 @@ final class NotchPanelController: NSObject {
     func setEnabled(_ enabled: Bool) {
         guard enabled != isHoverEnabled else { return }
         isHoverEnabled = enabled
+        if !enabled { withdraw(); return }
+        if !suspended { reloadScreens() }
+    }
+
+    func suspend() {
+        guard !suspended else { return }
+        suspended = true
+        withdraw()
+    }
+
+    func resume() {
+        guard suspended else { return }
+        suspended = false
+        if isHoverEnabled { reloadScreens() }
+    }
+
+    private func withdraw() {
+        cancelResize()
+        screenUpdatePending = false
+        displays = []
+        preferredScreen = nil
+        targetFrame = .zero
         hover = NotchHover()
         previousPointer = nil
         hoverTimer?.invalidate()
         hoverTimer = nil
-        guard enabled else {
-            cancelResize()
-            content = .idle
-            page = .activity
-            fullHeight = false
-            panel.orderOut(nil)
-            return
-        }
-        refresh()
-        scheduleHoverSampling(responsive: false)
+        content = .idle
+        page = .activity
+        fullHeight = false
+        panel.acceptsKeyboard = false
+        panel.orderOut(nil)
+        panel.contentView = nil
+        scene = nil
+        container = nil
     }
 
     private func scheduleHoverSampling(responsive: Bool) {
         // Reading the pointer position works across apps and Spaces without an event tap
         // or Accessibility permission, including points inside the physical camera cutout.
-        let interval: TimeInterval = responsive ? 1.0 / 45 : 0.10
+        let interval: TimeInterval = displays.isEmpty ? 1 : (responsive ? 1.0 / 45 : 0.10)
         guard hoverTimer?.timeInterval != interval else { return }
         hoverTimer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -420,7 +444,7 @@ final class NotchPanelController: NSObject {
     func showAppReminder(_ reminder: DesktopReminder) { showReminder(.appReminder(reminder)) }
 
     private func showReminder(_ next: NotchContent) {
-        guard isHoverEnabled else { return }
+        guard isHoverEnabled, !suspended else { return }
         content = next
         page = .activity
         fullHeight = false
@@ -429,7 +453,7 @@ final class NotchPanelController: NSObject {
     }
 
     func showHistory(_ events: [CompletionEvent], fullHeight: Bool = true) {
-        guard isHoverEnabled else { return }
+        guard isHoverEnabled, !suspended else { return }
         history = events
         conversations.update(history: events)
         content = .activity
@@ -456,14 +480,31 @@ final class NotchPanelController: NSObject {
         fullHeight = false
         page = .activity
         hover = NotchHover()
+        guard isHoverEnabled, !suspended, !displays.isEmpty else { return }
         refresh()
         hover.requiresExit = activationFrame().contains(NSEvent.mouseLocation)
     }
 
     @objc private func screensChanged() {
-        displays = NSScreen.screens
+        // AppKit can post several notifications as WindowServer rebuilds its display list.
+        guard isHoverEnabled, !suspended, !screenUpdatePending else { return }
+        screenUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.screenUpdatePending else { return }
+            self.screenUpdatePending = false
+            self.reloadScreens()
+        }
+    }
+
+    private func reloadScreens() {
+        cancelResize() // A reconnected screen needs a new display link, even at identical coordinates.
+        previousPointer = nil
+        hover.since = nil
+        hover.outsideSince = nil
+        displays = availableScreens().filter { !$0.frame.isEmpty && $0.visibleFrame.height > 12 }
         preferredScreen = displays.first { $0.cameraHousing != nil }
-        refresh()
+        refresh(placeImmediately: true)
+        scheduleHoverSampling(responsive: false)
     }
 
     private func screen(at point: CGPoint) -> NSScreen? {
@@ -476,6 +517,13 @@ final class NotchPanelController: NSObject {
     }
 
     private func samplePointer() {
+        guard isHoverEnabled, !suspended else { return }
+        // A wake notification can precede every usable display. Keep trying even if no second
+        // screen notification arrives, and ignore the pointer until there is a real hit target.
+        if displays.isEmpty { reloadScreens(); return }
+        // If WindowServer stopped delivering display-link callbacks, release the old link and
+        // finish the resize so the next click or hover can start a fresh animation.
+        if let resize, resize.sample(at: CACurrentMediaTime()).finished { advanceFrame() }
         let point = NSEvent.mouseLocation
         if preferredScreen == nil, !content.expanded, let screen = screen(at: point), panel.screen != screen {
             refresh()
@@ -537,9 +585,12 @@ final class NotchPanelController: NSObject {
         refresh()
     }
 
-    private func refresh(playbackChanged: Bool = false) {
-        guard isHoverEnabled, let chosen = screen(at: NSEvent.mouseLocation) else {
+    private func refresh(playbackChanged: Bool = false, placeImmediately: Bool = false) {
+        guard isHoverEnabled, !suspended else { return }
+        guard let chosen = screen(at: NSEvent.mouseLocation) else {
             cancelResize()
+            targetFrame = .zero
+            panel.acceptsKeyboard = false
             panel.orderOut(nil)
             return
         }
@@ -559,7 +610,8 @@ final class NotchPanelController: NSObject {
         panel.acceptsKeyboard = content.expanded && fullHeight
         let anchored = abs(targetFrame.midX - layout.frame.midX) < 1 &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
-        let animated = panel.isVisible && anchored && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animated = !placeImmediately && panel.isVisible && anchored &&
+                       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let scene {
             if animated && scene.surface.content.transitionID != surface.content.transitionID {
                 withAnimation(.easeOut(duration: 0.16)) { scene.surface = surface }

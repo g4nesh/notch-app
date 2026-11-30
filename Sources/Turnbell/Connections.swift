@@ -30,9 +30,26 @@ final class ConnectionsController {
             panel.center()
             window = panel
         }
+        if let window, let frame = Self.recoveredFrame(window.frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                                       preferred: NSScreen.main?.visibleFrame) {
+            window.setFrame(frame, display: false)
+        }
         model.refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    // A saved window can sit entirely on a display that was removed while the lid was closed.
+    // Leave a user-positioned window alone if its title bar is still reachable.
+    static func recoveredFrame(_ frame: CGRect, screens: [CGRect], preferred: CGRect?) -> CGRect? {
+        let title = CGRect(x: frame.minX, y: frame.maxY - 24, width: frame.width, height: 24)
+        guard !screens.contains(where: {
+            let overlap = $0.intersection(title)
+            return overlap.width >= 80 && overlap.height >= 12
+        }), let target = preferred ?? screens.first else { return nil }
+        let left = max(target.minX, target.midX - frame.width / 2)
+        let top = min(target.maxY, target.midY + frame.height / 2)
+        return CGRect(x: left, y: top - frame.height, width: frame.width, height: frame.height)
     }
 
     func update(history: [CompletionEvent], active: [ActivitySession], lastHover: Date?, enabled: Bool) {
@@ -106,7 +123,6 @@ private final class ConnectionsModel: ObservableObject {
     func run(_ action: String?, for source: AgentSource) {
         guard busy.insert(source).inserted else { return }
         errors[source] = nil
-        let binary = source == .codex ? AgentReply.executable(for: .codex) : nil
         Task {
             defer { busy.remove(source) }
             do {
@@ -119,10 +135,11 @@ private final class ConnectionsModel: ObservableObject {
                 inspections[source] = inspection
                 if source == .codex {
                     trust = nil
-                    if let binary, inspection.hasHooks, codexEnabled, codexAvailable == false {
+                    if inspection.hasHooks, codexEnabled, codexAvailable == false {
                         let expected = inspection.events.filter(\.value).map(\.key)
                         trust = try? await Task.detached(priority: .utility) {
-                            try HookDiagnostics.codexTrust(binary, expected: expected)
+                            guard let binary = AgentReply.executable(for: .codex) else { return nil }
+                            return try HookDiagnostics.codexTrust(binary, expected: expected)
                         }.value
                     }
                 }
