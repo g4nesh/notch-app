@@ -4,8 +4,7 @@ import SwiftUI
 
 struct CompactPlayback: Equatable {
     let player: MediaPlayer?
-    var playing: Bool
-    var app: AppAudioSource? = nil
+    let app: AppAudioSource?
 }
 
 /// All positions are in panel points. The camera starts at leadingWidth.

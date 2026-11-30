@@ -70,7 +70,6 @@ struct NotchSurface: View {
 
     private var handle: some View {
         let metrics = layout.compact
-        let playing = compactPlayback?.playing == true
         let wingHeight: CGFloat = layout.attached ? layout.headerHeight : 28
         let names = activeProviders.map(\.displayName).joined(separator: " and ")
         return Button(action: open) {
@@ -84,7 +83,7 @@ struct NotchSurface: View {
                     }
                     .padding(.leading, metrics.outerInset)
                     .accessibilityHidden(true)
-                } else if !layout.attached && !playing {
+                } else if !layout.attached && compactPlayback == nil {
                     Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
                         .frame(maxWidth: .infinity)
                 }
@@ -95,37 +94,29 @@ struct NotchSurface: View {
         .buttonStyle(.plain)
         .accessibilityLabel(active ? "Open Activity, \(names) running, \(activities.count) active" : "Open agent activity")
         .overlay(alignment: .leading) {
+            // The native shell animates the resize. Retire paused controls before it moves.
             if let compactPlayback {
-                // Keep the outgoing player at the camera edge during its short pause fade.
-                let playbackMetrics = playing ? metrics : CompactNotchMetrics(height: wingHeight,
-                    cameraWidth: layout.cameraWidth, activeProviders: activeProviders.count, hasPlayback: true)
                 HStack(spacing: 0) {
-                    Color.clear.frame(width: playbackMetrics.playerHitStart).allowsHitTesting(false)
+                    Color.clear.frame(width: metrics.playerHitStart).allowsHitTesting(false)
                     Button(action: openSound) {
-                        PlayerMark(player: compactPlayback.player, size: playbackMetrics.playerSize, app: compactPlayback.app)
-                            .padding(.leading, playbackMetrics.playerStart - playbackMetrics.playerHitStart)
-                            .frame(width: playbackMetrics.leadingWidth - playbackMetrics.playerHitStart, height: wingHeight, alignment: .leading)
+                        PlayerMark(player: compactPlayback.player, size: metrics.playerSize, app: compactPlayback.app)
+                            .padding(.leading, metrics.playerStart - metrics.playerHitStart)
+                            .frame(width: metrics.leadingWidth - metrics.playerHitStart, height: wingHeight, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
                     Color.clear.frame(width: layout.cameraWidth).allowsHitTesting(false)
                     Button(action: openSound) {
-                        PlaybackBars(playing: playing)
+                        PlaybackBars(playing: true)
                             .frame(width: CompactNotchMetrics.barsSize, height: CompactNotchMetrics.barsSize)
-                            .padding(.leading, playbackMetrics.barsStart - playbackMetrics.leadingWidth - layout.cameraWidth)
-                            .frame(width: playbackMetrics.trailingWidth, height: wingHeight, alignment: .leading)
+                            .padding(.leading, metrics.barsStart - metrics.leadingWidth - layout.cameraWidth)
+                            .frame(width: metrics.trailingWidth, height: wingHeight, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Open sound controls")
                 }
                 .fixedSize()
                 .buttonStyle(.plain)
-                .opacity(playing ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.075), value: playing)
-                .offset(x: layout.attached ? metrics.leadingWidth - playbackMetrics.leadingWidth
-                                           : (layout.frame.width - playbackMetrics.width) / 2)
-                .allowsHitTesting(playing)
-                .accessibilityHidden(!playing)
             }
         }
     }

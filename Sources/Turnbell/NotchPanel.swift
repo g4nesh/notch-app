@@ -339,7 +339,7 @@ final class NotchPanelController: NSObject {
     private let audio: SystemAudio
     private var audioChanges: AnyCancellable?
     private var compactPlayback: CompactPlayback?
-    private var playbackActive: Bool { compactPlayback?.playing == true }
+    private var playbackActive: Bool { compactPlayback != nil }
     private var content = NotchContent.idle {
         didSet {
             if case .conversation = oldValue {
@@ -411,15 +411,11 @@ final class NotchPanelController: NSObject {
 
     private func updatePlayback() {
         let player = media.compactPlayer(outputPlayers: audio.outputPlayers)
-        let playback: CompactPlayback
+        let playback: CompactPlayback?
         if player != nil || audio.hasOtherOutput {
-            playback = .init(player: player, playing: true, app: player == nil ? audio.outputApps.first : nil)
-        } else if var last = compactPlayback, last.playing {
-            // Keep the source icon for the fade while the window immediately retracts.
-            last.playing = false
-            playback = last
+            playback = .init(player: player, app: player == nil ? audio.outputApps.first : nil)
         } else {
-            return
+            playback = nil
         }
         guard compactPlayback != playback else { return }
         compactPlayback = playback
