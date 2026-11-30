@@ -162,7 +162,9 @@ struct AppReminderView: View {
                     Button("Connect app notifications", action: settings)
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.notchBlue)
                 }
-            }.padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .measureNotchBody(.apps)
         }
     }
 

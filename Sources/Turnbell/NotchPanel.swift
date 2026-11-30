@@ -3,7 +3,7 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-enum NotchPage { case activity, sound, shelf, apps }
+enum NotchPage: Hashable { case activity, sound, shelf, apps }
 enum NotchContent {
     case idle, completion(CompletionEvent), appReminder(DesktopReminder), activity, conversation(CompletionEvent)
 
@@ -44,14 +44,27 @@ extension NSScreen {
 }
 
 struct NotchLayout {
+    static let toolbarHeight: CGFloat = 26
+    static let toolbarTop: CGFloat = 2
+    static let bodyGap: CGFloat = 8
+    static let contentInset: CGFloat = 12
+    var horizontalInset: CGFloat { (attached ? NotchOutline.expandedEar : 0) + Self.contentInset }
+
     let frame: CGRect
     let cameraWidth: CGFloat
     let headerHeight: CGFloat
     let attached: Bool
     let compact: CompactNotchMetrics
 
+    func openingOpacity(at presentedWidth: CGFloat) -> Double {
+        // Wait until the widening shell can actually contain the toolbar.
+        let t = max(0, min(1, 1 - (frame.width - presentedWidth) / (2 * Self.contentInset)))
+        return Double(t * t * (3 - 2 * t))
+    }
+
     init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int,
-         hasPlayback: Bool = false, activeProviders: Int = 0, hoverPreview: Bool = false) {
+         hasPlayback: Bool = false, activeProviders: Int = 0, hoverPreview: Bool = false,
+         shelfCount: Int = 0, measuredBodyHeight: CGFloat? = nil) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
@@ -84,19 +97,20 @@ struct NotchLayout {
             let rows: CGFloat
             switch page {
             case .apps:
-                rows = hoverPreview ? 154 : 186
+                rows = min(hoverPreview ? 154 : 186, measuredBodyHeight ?? 120)
             case .shelf:
-                rows = 176
+                rows = ShelfLayout.height(count: shelfCount)
             case .sound:
-                rows = 128
+                rows = measuredBodyHeight ?? 91
             case .activity:
-                let running = active == 0 ? 57 : 21 + CGFloat(active) * 47
+                let running = active == 0 ? 54 : 21 + CGFloat(active) * 44 + CGFloat(active - 1) * 4
                 let completed = recent == 0 ? 0 : 27 + CGFloat(recent) * 40
                 // A glance can show the idle row, Recent heading and two results.
                 // The scroll view still exposes every turn. Pinning gives it more room.
                 rows = min(hoverPreview ? 164 : 240, running + completed)
             }
-            height = min(screen.visibleFrame.height - 12, headerHeight + 41 + rows + 13)
+            let toolbar = Self.toolbarTop + Self.toolbarHeight + Self.bodyGap
+            height = min(screen.visibleFrame.height - 12, headerHeight + toolbar + rows + Self.contentInset)
         }
         let w = min(screen.frame.width, width)
         let top = camera == nil ? screen.visibleFrame.maxY - 4 : screen.frame.maxY
@@ -186,6 +200,8 @@ private struct NotchCanvas: View {
             // The native silhouette reveals and clips the content at its actual size.
             surface
                 .fixedSize()
+                .opacity(surface.content.expanded && !reduceMotion
+                    ? surface.layout.openingOpacity(at: area.size.width) : 1)
                 .id(surface.content.transitionID)
                 .transition(reduceMotion ? .identity : surface.contentTransition)
                 .frame(width: area.size.width, height: area.size.height, alignment: .top)
@@ -219,7 +235,7 @@ private final class NotchContainer: NSView {
         let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
         let openness = travel * travel * (3 - 2 * travel)
         var shape = NotchOutline(attached: attached, expanded: false)
-        shape.animatableData = .init(6 + 9 * openness, 14 + 6 * openness)
+        shape.animatableData = .init(6 + (NotchOutline.expandedEar - 6) * openness, 14 + 6 * openness)
         let path = shape.path(in: bounds).cgPath
         // AppKit backing layers use a bottom-left origin. SwiftUI's notch shape
         // is defined from the top edge, where the camera cutout is anchored.
@@ -320,6 +336,7 @@ final class NotchPanelController: NSObject {
         }
     }
     private var page = NotchPage.activity
+    private var measuredHeights: [NotchPage: CGFloat] = [:]
     private var fullHeight = false
     private var hover = NotchHover()
     private var history: [CompletionEvent] = []
@@ -609,7 +626,9 @@ final class NotchPanelController: NSObject {
         }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
                                  recent: history.count, hasPlayback: playbackActive, activeProviders: activeProviders.count,
-                                 hoverPreview: !fullHeight)
+                                 hoverPreview: !fullHeight,
+                                 shelfCount: page == .shelf ? FileShelf.shared.items.count : 0,
+                                 measuredBodyHeight: measuredHeights[page])
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, activeProviders: activeProviders, history: history, select: { [weak self] in self?.select($0) },
             toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
@@ -620,7 +639,15 @@ final class NotchPanelController: NSObject {
                 if self.page != .shelf { self.select(.shelf) }
             }, showResult: { [weak self] in self?.showResult($0) },
             backToActivity: { [weak self] in self?.backToActivity() }, conversations: conversations,
-            media: media, audio: audio, openSound: { [weak self] in self?.openSound() }, compactPlayback: compactPlayback)
+            media: media, audio: audio, openSound: { [weak self] in self?.openSound() }, compactPlayback: compactPlayback,
+            bodyHeightChanged: { [weak self] page, height in
+                DispatchQueue.main.async { self?.updateBodyHeight(height, for: page) }
+            }, shelfCountChanged: { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, case .activity = self.content, self.page == .shelf else { return }
+                    self.refresh()
+                }
+            })
         panel.acceptsKeyboard = content.expanded && fullHeight
         let anchored = panel.screen == chosen &&
                        abs(targetFrame.maxY - layout.frame.maxY) < 1
@@ -665,6 +692,14 @@ final class NotchPanelController: NSObject {
         }
         container?.updateMask()
         if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    private func updateBodyHeight(_ height: CGFloat, for measuredPage: NotchPage) {
+        guard case .activity = content, page == measuredPage, height.isFinite, height > 0 else { return }
+        let rounded = ceil(height)
+        guard measuredHeights[page] != rounded else { return }
+        measuredHeights[page] = rounded
+        refresh()
     }
 
     private func scheduleFrames(on screen: NSScreen) {

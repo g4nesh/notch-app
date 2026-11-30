@@ -8,13 +8,14 @@ extension Color {
 // The concave shoulders and rounded lower corners adapt the MIT-licensed
 // NotchShape from Kai Azim's DynamicNotchKit. The floating form is for external displays.
 struct NotchOutline: Shape {
+    static let expandedEar: CGFloat = 15
     let attached: Bool
     var ear: CGFloat
     var bottom: CGFloat
 
     init(attached: Bool, expanded: Bool) {
         self.attached = attached
-        self.ear = expanded ? 15 : 6
+        self.ear = expanded ? Self.expandedEar : 6
         self.bottom = expanded ? 20 : 14
     }
 

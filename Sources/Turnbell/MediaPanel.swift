@@ -93,7 +93,8 @@ struct MediaPanel: View {
                     .font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(Color.notchBlue)
             }
         }
-        .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 61, maxHeight: 72, alignment: .center)
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.055)))
         .onAppear { media.refresh() }
     }

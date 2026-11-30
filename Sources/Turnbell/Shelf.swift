@@ -58,13 +58,28 @@ final class FileShelf: ObservableObject {
     }
 }
 
+enum ShelfLayout {
+    static let padding: CGFloat = 9
+    static let headerHeight: CGFloat = 16
+    static let headerGap: CGFloat = 6
+    static let rowHeight: CGFloat = 31
+    static let rowGap: CGFloat = 2
+
+    static func height(count: Int) -> CGFloat {
+        guard count > 0 else { return 96 }
+        let visible = CGFloat(min(count, 4))
+        return 2 * padding + headerHeight + headerGap + visible * rowHeight + (visible - 1) * rowGap
+    }
+}
+
 struct FileShelfView: View {
     @ObservedObject private var shelf = FileShelf.shared
     @State private var targeted = false
     private let accent = Color.notchBlue
+    var countChanged: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: ShelfLayout.headerGap) {
             if shelf.items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
@@ -83,14 +98,15 @@ struct FileShelfView: View {
                         .accessibilityLabel("Add files")
                 }
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .frame(height: ShelfLayout.headerHeight)
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: ShelfLayout.rowGap) {
                         ForEach(shelf.items) { item in ShelfRow(item: item) { shelf.forget(item) } }
                     }
                 }
             }
         }
-        .padding(11)
+        .padding(ShelfLayout.padding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 13).fill(targeted ? accent.opacity(0.13) : .white.opacity(0.055)))
         .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(
@@ -98,6 +114,7 @@ struct FileShelfView: View {
             style: StrokeStyle(lineWidth: 1, dash: shelf.items.isEmpty ? [4, 4] : [])))
         .contentShape(Rectangle())
         .onDrop(of: [.fileURL], isTargeted: $targeted, perform: Self.receiveDrop)
+        .onChange(of: shelf.items.count) { _ in countChanged() }
     }
 
     static func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -147,7 +164,7 @@ private struct ShelfRow: View {
             Button(action: forget, label: { Image(systemName: "xmark") })
                 .help("Remove from shelf").accessibilityLabel("Remove from shelf")
         }
-        .buttonStyle(.plain).padding(.horizontal, 3).frame(height: 31)
+        .buttonStyle(.plain).padding(.horizontal, 3).frame(height: ShelfLayout.rowHeight)
         .opacity(file?.available == false ? 0.55 : 1).contentShape(Rectangle())
         .onDrag { NSItemProvider(object: url as NSURL) }
         .task(id: item.id) {

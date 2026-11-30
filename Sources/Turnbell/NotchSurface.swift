@@ -2,6 +2,21 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct NotchBodyHeights: PreferenceKey {
+    static let defaultValue: [NotchPage: CGFloat] = [:]
+    static func reduce(value: inout [NotchPage: CGFloat], nextValue: () -> [NotchPage: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+extension View {
+    func measureNotchBody(_ page: NotchPage) -> some View {
+        background(GeometryReader { area in
+            Color.clear.preference(key: NotchBodyHeights.self, value: [page: area.size.height])
+        })
+    }
+}
+
 struct NotchSurface: View {
     let content: NotchContent
     let layout: NotchLayout
@@ -23,6 +38,8 @@ struct NotchSurface: View {
     @ObservedObject var audio: SystemAudio
     let openSound: () -> Void
     let compactPlayback: CompactPlayback?
+    let bodyHeightChanged: (NotchPage, CGFloat) -> Void
+    let shelfCountChanged: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -180,55 +197,74 @@ struct NotchSurface: View {
                 }
                 control("slider.horizontal.3", label: "Settings and connection checks", action: settings)
                 control("xmark", label: "Close", action: dismiss)
-            }.frame(height: 41)
-            switch page {
-            case .apps:
-                ConnectedAppsView(settings: settings)
-            case .shelf:
-                FileShelfView()
-            case .sound:
-                VStack(spacing: 6) {
+            }
+            .frame(height: NotchLayout.toolbarHeight)
+            .padding(.top, NotchLayout.toolbarTop)
+            .padding(.bottom, NotchLayout.bodyGap)
+
+            ZStack(alignment: .top) {
+                pageBody.id(page)
+                    .transition(reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.10).delay(0.065)),
+                        removal: .opacity.animation(.easeIn(duration: 0.065))))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: page)
+            .onPreferenceChange(NotchBodyHeights.self) { heights in
+                if let height = heights[page] { bodyHeightChanged(page, height) }
+            }
+        }
+        .padding(.horizontal, layout.horizontalInset)
+        .padding(.bottom, NotchLayout.contentInset)
+    }
+
+    @ViewBuilder private var pageBody: some View {
+        switch page {
+        case .apps:
+            ConnectedAppsView(settings: settings)
+        case .shelf:
+            FileShelfView(countChanged: shelfCountChanged)
+        case .sound:
+            ScrollView {
+                VStack(spacing: 4) {
                     MediaPanel(media: media, audio: audio)
-                        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 74)
                     SystemSoundControls(audio: audio)
-                        .frame(maxWidth: .infinity, minHeight: 46)
                 }
-            case .activity:
-                ScrollView {
-                    VStack(spacing: 0) {
-                        if active {
-                            sectionTitle("In progress", count: activities.count)
+                .measureNotchBody(.sound)
+            }
+        case .activity:
+            ScrollView {
+                VStack(spacing: 0) {
+                    if active {
+                        sectionTitle("In progress", count: activities.count)
+                        VStack(spacing: 4) {
                             ForEach(activities) { session in activityRow(session) }
-                        } else {
-                            HStack(spacing: 11) {
-                                Image(systemName: "waveform.path")
-                                    .font(.system(size: 16, weight: .medium)).foregroundStyle(secondary)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("No active turns reported")
-                                        .font(.system(size: 13, weight: .medium))
-                                    Button("Check agent connections", action: settings)
-                                        .font(.system(size: 10)).foregroundStyle(Color.notchBlue)
-                                        .buttonStyle(.plain)
-                                }
-                                Spacer()
+                        }
+                    } else {
+                        HStack(spacing: 11) {
+                            Image(systemName: "waveform.path")
+                                .font(.system(size: 16, weight: .medium)).foregroundStyle(secondary)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("No active turns reported")
+                                    .font(.system(size: 13, weight: .medium))
+                                Button("Check agent connections", action: settings)
+                                    .font(.system(size: 10)).foregroundStyle(Color.notchBlue)
+                                    .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 11).frame(height: 54)
-                            .background(rowBackground)
-                            .padding(.top, 3)
+                            Spacer()
                         }
-                        if !history.isEmpty {
-                            sectionTitle("Recent", count: nil).padding(.top, 6)
-                            ForEach(history) { event in historyRow(event) }
-                        }
+                        .padding(.horizontal, 11).frame(height: 54)
+                        .background(rowBackground)
+                    }
+                    if !history.isEmpty {
+                        sectionTitle("Recent", count: nil).padding(.top, 6)
+                        ForEach(history) { event in historyRow(event) }
                     }
                 }
-                .scrollIndicators(.automatic)
             }
-            Spacer(minLength: 0)
+            .scrollIndicators(.automatic)
         }
-        .padding(.horizontal, layout.attached ? 20 : 16)
-        .padding(.bottom, 13)
     }
 
     private func tab(_ value: NotchPage, name: String, symbol: String, iconOnly: Bool = false) -> some View {
@@ -238,7 +274,7 @@ struct NotchSurface: View {
                     .foregroundStyle(page == value || (value == .sound && soundPlaying) ? Color.notchBlue : secondary)
                 if !iconOnly { Text(name).font(.system(size: 12, weight: .semibold)) }
             }
-            .padding(.horizontal, 8).frame(height: 26)
+            .padding(.horizontal, 7).frame(height: NotchLayout.toolbarHeight)
             .foregroundStyle(page == value ? Color.white : secondary)
             .background(Capsule().fill(page == value ? Color.notchBlue.opacity(0.15) : .clear))
             .contentShape(Capsule())
@@ -300,7 +336,6 @@ struct NotchSurface: View {
         }
         .padding(.horizontal, 10).frame(height: 44)
         .background(rowBackground)
-        .padding(.bottom, 3)
         .accessibilityElement(children: .combine)
     }
 

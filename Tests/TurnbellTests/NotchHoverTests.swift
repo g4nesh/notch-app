@@ -59,6 +59,29 @@ import Testing
     #expect(layout(recent: 0, hover: true) == layout(recent: 0, hover: false))
 }
 
+@Test @MainActor func expandedPagesFitTheirContentAndKeepTheCameraAnchor() throws {
+    let screen = try #require(NSScreen.screens.first)
+    func layout(_ page: NotchPage, shelfCount: Int = 0, measured: CGFloat? = nil) -> NotchLayout {
+        NotchLayout(screen: screen, content: .activity, page: page, active: 0, recent: 0,
+                    hoverPreview: true, shelfCount: shelfCount, measuredBodyHeight: measured)
+    }
+    let sound = layout(.sound, measured: 91)
+    #expect(layout(.sound, measured: 110).frame.height - sound.frame.height == 19)
+    let shortApps = layout(.apps, measured: 75)
+    #expect(layout(.apps, measured: 400).frame.height - shortApps.frame.height == 79)
+
+    let single = layout(.shelf, shelfCount: 1)
+    let three = layout(.shelf, shelfCount: 3)
+    #expect(three.frame.height - single.frame.height == 2 * (ShelfLayout.rowHeight + ShelfLayout.rowGap))
+    #expect(layout(.shelf, shelfCount: 10).frame == layout(.shelf, shelfCount: 4).frame)
+    #expect(layout(.shelf, shelfCount: 0).frame.height < three.frame.height)
+    #expect(sound.frame.midX == three.frame.midX && sound.frame.maxY == three.frame.maxY)
+
+    #expect(sound.openingOpacity(at: sound.frame.width - 25) == 0)
+    #expect(sound.openingOpacity(at: sound.frame.width - 12) == 0.5)
+    #expect(sound.openingOpacity(at: sound.frame.width) == 1)
+}
+
 /// Opt-in because this checks the real pointer against a physical camera housing.
 /// Run NOTCH_TEST_POINTER=1 swift test --filter realCameraHover.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTCH_TEST_POINTER"] == "1"))
