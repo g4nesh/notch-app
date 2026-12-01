@@ -70,20 +70,18 @@ struct NotchSurface: View {
 
     private var handle: some View {
         let metrics = layout.compact
-        let wingHeight: CGFloat = layout.attached ? layout.headerHeight : 28
+        let wingHeight = layout.frame.height
         let names = activeProviders.map(\.displayName).joined(separator: " and ")
         return Button(action: open) {
             ZStack(alignment: .leading) {
                 Color.clear
-                if active {
-                    HStack(spacing: CompactNotchMetrics.agentSpacing) {
-                        ForEach(activeProviders, id: \.self) { source in
-                            CompactAgentMark(source: source, size: metrics.agentMark)
-                        }
+                ForEach(metrics.placements, id: \.indicator) { mark in
+                    if case .agent(let index) = mark.indicator, activeProviders.indices.contains(index) {
+                        CompactAgentMark(source: activeProviders[index], size: mark.size)
+                            .offset(x: mark.start)
                     }
-                    .padding(.leading, metrics.outerInset)
-                    .accessibilityHidden(true)
-                } else if !layout.attached && compactPlayback == nil {
+                }
+                if !active && !layout.attached && compactPlayback == nil {
                     Capsule().fill(Color(white: 0.44)).frame(width: 24, height: 2)
                         .frame(maxWidth: .infinity)
                 }
@@ -94,28 +92,29 @@ struct NotchSurface: View {
         .buttonStyle(.plain)
         .accessibilityLabel(active ? "Open Activity, \(names) running, \(activities.count) active" : "Open agent activity")
         .overlay(alignment: .leading) {
-            // The native shell animates the resize. Retire paused controls before it moves.
             if let compactPlayback {
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: metrics.playerHitStart).allowsHitTesting(false)
-                    Button(action: openSound) {
-                        PlayerMark(player: compactPlayback.player, size: metrics.playerSize, app: compactPlayback.app)
-                            .padding(.leading, metrics.playerStart - metrics.playerHitStart)
-                            .frame(width: metrics.leadingWidth - metrics.playerHitStart, height: wingHeight, alignment: .leading)
-                            .contentShape(Rectangle())
+                ZStack(alignment: .leading) {
+                    ForEach(metrics.placements, id: \.indicator) { mark in
+                        if mark.indicator.opensSound {
+                            Button(action: openSound) {
+                                Group {
+                                    if mark.indicator == .player {
+                                        PlayerMark(player: compactPlayback.player, size: mark.size, app: compactPlayback.app)
+                                    } else {
+                                        PlaybackBars(playing: true).frame(width: mark.size, height: mark.size)
+                                    }
+                                }
+                                .padding(.leading, mark.start - mark.hit.lowerBound)
+                                .frame(width: mark.hit.upperBound - mark.hit.lowerBound, height: wingHeight,
+                                       alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
+                            .offset(x: mark.hit.lowerBound)
+                        }
                     }
-                    .accessibilityLabel("Open \(compactPlayback.player?.name ?? compactPlayback.app?.name ?? "audio") controls")
-                    Color.clear.frame(width: layout.cameraWidth).allowsHitTesting(false)
-                    Button(action: openSound) {
-                        PlaybackBars(playing: true)
-                            .frame(width: CompactNotchMetrics.barsSize, height: CompactNotchMetrics.barsSize)
-                            .padding(.leading, metrics.barsStart - metrics.leadingWidth - layout.cameraWidth)
-                            .frame(width: metrics.trailingWidth, height: wingHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Open sound controls")
                 }
-                .fixedSize()
+                .frame(width: layout.frame.width, alignment: .leading)
                 .buttonStyle(.plain)
             }
         }

@@ -10,7 +10,7 @@ import Testing
     var attached = [screen]
     let controller = NotchPanelController(onDismiss: {}, onShowActivity: { _ in }, onSettings: {},
         media: MediaController(observe: false), audio: SystemAudio(observe: false),
-        availableScreens: { attached })
+        availableScreens: { attached }, readMenuBar: nil)
     defer { controller.setEnabled(false) }
     controller.setEnabled(true)
     let panel = try #require(app.windows.first { $0.title == "Agent activity" && !existing.contains(ObjectIdentifier($0)) })

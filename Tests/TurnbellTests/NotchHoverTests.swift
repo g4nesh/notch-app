@@ -106,7 +106,7 @@ import Testing
         shown = true
         #expect(!pinned)
         controller?.showHistory([], fullHeight: pinned)
-    }, onSettings: {})
+    }, onSettings: {}, readMenuBar: nil)
     defer { controller?.setEnabled(false); controller = nil }
     // Sample the native window itself so an opacity-only or instant resize fails.
     func sampleFrames(for duration: TimeInterval, window: NSWindow) -> [CGRect] {

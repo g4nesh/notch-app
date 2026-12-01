@@ -2,6 +2,24 @@ import Foundation
 import Testing
 @testable import Turnbell
 
+@Test func changingMenuAnchorsKeepsEveryIntermediateFrameClearOfSlack() {
+    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
+    let slack = CGRect(x: 869, y: 945, width: 32, height: 37)
+    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 130, trailing: 15))
+    var tops: [CGFloat] = []
+    for width in stride(from: CGFloat(430), through: 82, by: -1) {
+        let proposed = CGRect(x: camera.midX - width / 2, y: 875, width: width, height: 75)
+        let frame = band.constrain(proposed, belowMenuBar: true, tucked: true)
+        #expect(!frame.intersects(slack))
+        tops.append(frame.maxY)
+        // Also covers the short band between the physical camera bottom and the system menu bottom.
+        let inline = band.constrain(proposed, belowMenuBar: false, tucked: false)
+        #expect(inline.maxX <= slack.minX - 6)
+    }
+    #expect(tops.first == band.bottom - 4 && tops.last == camera.minY)
+    #expect(zip(tops, tops.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 1 })
+}
+
 @Test func hoverMorphStagesWidthAndHeightWithoutRecoil() {
     let compact = CGSize(width: 185, height: 32)
     let expanded = CGSize(width: 403, height: 326)

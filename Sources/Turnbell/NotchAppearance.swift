@@ -6,11 +6,13 @@ import SwiftUI
 struct NotchOutline: Shape {
     static let expandedEar: CGFloat = 15
     let attached: Bool
+    let tucked: Bool
     var ear: CGFloat
     var bottom: CGFloat
 
-    init(attached: Bool, expanded: Bool) {
+    init(attached: Bool, expanded: Bool, tucked: Bool = false) {
         self.attached = attached
+        self.tucked = tucked
         self.ear = expanded ? Self.expandedEar : 6
         self.bottom = expanded ? 20 : 14
     }
@@ -22,18 +24,21 @@ struct NotchOutline: Shape {
     }
 
     func path(in r: CGRect) -> Path {
-        guard attached else {
+        guard attached || tucked else {
             return RoundedRectangle(cornerRadius: bottom, style: .continuous).path(in: r)
         }
-        let left = r.minX + ear, right = r.maxX - ear
+        // A tab under the housing meets its underside with a flat top and rounded lower corners.
+        let shoulder = tucked ? 0 : ear
+        let left = r.minX + shoulder, right = r.maxX - shoulder
+        let radius = min(bottom, r.height, (right - left) / 2)
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: left, y: r.minY + ear), control: CGPoint(x: left, y: r.minY))
-        p.addLine(to: CGPoint(x: left, y: r.maxY - bottom))
-        p.addQuadCurve(to: CGPoint(x: left + bottom, y: r.maxY), control: CGPoint(x: left, y: r.maxY))
-        p.addLine(to: CGPoint(x: right - bottom, y: r.maxY))
-        p.addQuadCurve(to: CGPoint(x: right, y: r.maxY - bottom), control: CGPoint(x: right, y: r.maxY))
-        p.addLine(to: CGPoint(x: right, y: r.minY + ear))
+        p.addQuadCurve(to: CGPoint(x: left, y: r.minY + shoulder), control: CGPoint(x: left, y: r.minY))
+        p.addLine(to: CGPoint(x: left, y: r.maxY - radius))
+        p.addQuadCurve(to: CGPoint(x: left + radius, y: r.maxY), control: CGPoint(x: left, y: r.maxY))
+        p.addLine(to: CGPoint(x: right - radius, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: right, y: r.maxY - radius), control: CGPoint(x: right, y: r.maxY))
+        p.addLine(to: CGPoint(x: right, y: r.minY + shoulder))
         p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: right, y: r.minY))
         p.closeSubpath()
         return p

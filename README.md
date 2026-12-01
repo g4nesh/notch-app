@@ -18,6 +18,8 @@ To build from source with Swift 6 or later, run `./scripts/build-app.sh` from th
 
 Hover over the camera or click the menu-bar icon to open the panel. Move the pointer away to close it. On a display without a camera cutout, hover over the handle at the top center. Right-click the menu-bar icon for **Settings & diagnostics**, **Open at Login**, and reminder controls. In **Settings & diagnostics → Appearance**, choose an accent preset or a custom color, toggle playback animation independently, or use **Reset** to restore the defaults.
 
+The indicators use the available space beside the camera. When the menu bar is crowded or macOS keeps the menu positions private, they sit in a small strip just below it. You can hover over either the camera or the strip. On external displays, the panel stays within the space available above or beside the Dock.
+
 | Tab | What you can do |
 | --- | --- |
 | Activity | See each running session’s project, elapsed time, and latest tool activity. Open a recent result to read it or reply. Unsent drafts stay with their sessions. |

@@ -38,7 +38,7 @@ import Testing
     }, onShowActivity: { expanded in
         reopens += 1
         controller?.showHistory(history, fullHeight: expanded)
-    }, onSettings: {})
+    }, onSettings: {}, readMenuBar: nil)
     defer { controller?.setEnabled(false); controller = nil }
     controller?.setEnabled(true)
     let panel = try #require(app.windows.first { $0.title == "Agent activity" && $0.isVisible })

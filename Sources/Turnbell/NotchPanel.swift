@@ -43,6 +43,14 @@ extension NSScreen {
     }
 }
 
+@MainActor protocol NotchDisplayGeometry {
+    var frame: CGRect { get }
+    var visibleFrame: CGRect { get }
+    var cameraHousing: CGRect? { get }
+}
+
+extension NSScreen: NotchDisplayGeometry {}
+
 struct NotchLayout {
     static let toolbarHeight: CGFloat = 26
     static let toolbarTop: CGFloat = 2
@@ -54,6 +62,8 @@ struct NotchLayout {
     let cameraWidth: CGFloat
     let headerHeight: CGFloat
     let attached: Bool
+    let belowMenuBar: Bool
+    let tuckedUnderCamera: Bool
     let compact: CompactNotchMetrics
 
     func openingOpacity(at presentedWidth: CGFloat) -> Double {
@@ -62,39 +72,83 @@ struct NotchLayout {
         return Double(t * t * (3 - 2 * t))
     }
 
-    init(screen: NSScreen, content: NotchContent, page: NotchPage, active: Int, recent: Int,
-         hasPlayback: Bool = false, activeProviders: Int = 0, hoverPreview: Bool = false,
-         shelfCount: Int = 0, measuredBodyHeight: CGFloat? = nil) {
+    @MainActor init(screen: any NotchDisplayGeometry, content: NotchContent, page: NotchPage, active: Int, recent: Int,
+                    hasPlayback: Bool = false, activeProviders: Int = 0, hoverPreview: Bool = false,
+                    shelfCount: Int = 0, measuredBodyHeight: CGFloat? = nil,
+                    wingSpace: CompactWingSpace = .unrestricted, menuBarHeight: CGFloat = 0,
+                    canTuckUnderCamera: Bool = false) {
         let camera = screen.cameraHousing
-        attached = camera != nil
-        cameraWidth = camera?.width ?? 0
-        headerHeight = max(29, camera?.height ?? 0)
-        compact = CompactNotchMetrics(height: camera?.height ?? 28, cameraWidth: cameraWidth,
-                                      activeProviders: activeProviders, hasPlayback: hasPlayback)
+        let physicalWidth = camera?.width ?? 0
+        let hasIndicators = hasPlayback || activeProviders > 0
+        let fitted = CompactNotchMetrics(height: camera?.height ?? 28, cameraWidth: physicalWidth,
+                                         activeProviders: activeProviders, hasPlayback: hasPlayback,
+                                         wingSpace: camera == nil ? .unrestricted : wingSpace)
+        func surfaceWidth(camera width: CGFloat) -> CGFloat {
+            switch content {
+            case .idle: return hasIndicators ? fitted.width : (camera?.width ?? 58)
+            case .completion: return max(310, width + 211)
+            case .appReminder: return max(335, width + 211)
+            case .conversation: return max(430, width + 230)
+            case .activity: return max(390, width + 218)
+            }
+        }
+        if case .idle = content {
+            belowMenuBar = camera == nil || (hasIndicators && fitted.placements.isEmpty)
+        } else if let camera {
+            let wing = (surfaceWidth(camera: physicalWidth) - physicalWidth) / 2
+            let left = min(wingSpace.leading, camera.minX - screen.visibleFrame.minX)
+            let right = min(wingSpace.trailing, screen.visibleFrame.maxX - camera.maxX)
+            belowMenuBar = wing > left || wing > right
+        } else { belowMenuBar = true }
+        attached = !belowMenuBar
+        cameraWidth = attached ? physicalWidth : 0
+        headerHeight = attached ? max(29, camera?.height ?? 0) : 29
+        let tabHeight: CGFloat = 24
+        var tab: CompactNotchMetrics?
+        if belowMenuBar, case .idle = content, hasIndicators, canTuckUnderCamera, let camera {
+            let row = CompactNotchMetrics(height: tabHeight, cameraWidth: 0, activeProviders: activeProviders,
+                                          hasPlayback: hasPlayback)
+            // Rounding the centered frame to device points must keep the whole tab inside the camera's projection.
+            let x = round(camera.midX - row.width / 2)
+            if row.width <= camera.width - 2, x >= screen.visibleFrame.minX,
+               x + row.width <= screen.visibleFrame.maxX { tab = row }
+        }
+        tuckedUnderCamera = tab != nil
+        if let tab { compact = tab }
+        else if belowMenuBar, camera != nil {
+            compact = CompactNotchMetrics(height: 28, cameraWidth: 0, activeProviders: activeProviders,
+                                          hasPlayback: hasPlayback)
+        } else { compact = fitted }
+
+        let bounds = belowMenuBar ? screen.visibleFrame : screen.frame
+        let menuHeight = max(menuBarHeight, NSStatusBar.system.thickness, camera?.height ?? 0)
+        let top: CGFloat
+        if tuckedUnderCamera, let camera { top = camera.minY }
+        else if belowMenuBar { top = min(bounds.maxY, screen.frame.maxY - menuHeight) - 4 }
+        else { top = screen.frame.maxY }
+        let availableHeight = max(0, top - screen.visibleFrame.minY - 8)
         var center = camera?.midX ?? screen.frame.midX
-        let width, height: CGFloat
+        var width = surfaceWidth(camera: cameraWidth)
+        let height: CGFloat
         switch content {
         case .idle:
-            let hasIndicators = hasPlayback || activeProviders > 0
-            height = camera?.height ?? (hasIndicators ? 28 : 13)
-            width = hasIndicators ? compact.width : (camera?.width ?? 58)
+            if tuckedUnderCamera { height = tabHeight }
+            else if attached { height = camera?.height ?? headerHeight }
+            else { height = hasIndicators ? 28 : 13 }
+            width = hasIndicators ? compact.width : (attached ? physicalWidth : 58)
             if attached { center += (compact.trailingWidth - compact.leadingWidth) / 2 }
         case .completion(let event):
-            width = max(310, cameraWidth + 211)
             height = headerHeight + (event.summary?.isEmpty == false ? 62 : 43)
         case .appReminder:
-            width = max(335, cameraWidth + 211)
             height = headerHeight + 60
         case .conversation(let event):
-            width = max(430, cameraWidth + 230)
-            let contentWidth = min(screen.frame.width, width) - 44
+            let contentWidth = min(bounds.width, width) - 44
             let text = (event.summary ?? "") as NSString
             let summaryHeight = text.boundingRect(with: CGSize(width: contentWidth, height: 150),
                 options: [.usesLineFragmentOrigin], attributes: [.font: NSFont.systemFont(ofSize: 13)]).height
             let readingArea = min(135, max(70, ceil(summaryHeight) + 18))
-            height = min(screen.visibleFrame.height - 12, headerHeight + 105 + readingArea)
+            height = headerHeight + 105 + readingArea
         case .activity:
-            width = max(390, cameraWidth + 218)
             let rows: CGFloat
             switch page {
             case .apps:
@@ -111,12 +165,37 @@ struct NotchLayout {
                 rows = min(hoverPreview ? 164 : 240, running + completed)
             }
             let toolbar = Self.toolbarTop + Self.toolbarHeight + Self.bodyGap
-            height = min(screen.visibleFrame.height - 12, headerHeight + toolbar + rows + Self.contentInset)
+            height = headerHeight + toolbar + rows + Self.contentInset
         }
-        let w = min(screen.frame.width, width)
-        let top = camera == nil ? screen.visibleFrame.maxY - 4 : screen.frame.maxY
-        frame = CGRect(x: round(center - w / 2),
-                       y: top - height, width: w, height: height)
+        let w = min(bounds.width, width)
+        let h = min(availableHeight, height)
+        let x = min(max(round(center - w / 2), bounds.minX), bounds.maxX - w)
+        frame = CGRect(x: x, y: top - h, width: w, height: h)
+    }
+}
+
+/// Keep the native window's intermediate frames out of occupied menu-bar hit targets.
+struct NotchMenuBand {
+    let camera: CGRect
+    let bottom: CGFloat
+    let space: CompactWingSpace
+
+    func constrain(_ proposed: CGRect, belowMenuBar: Bool, tucked: Bool) -> CGRect {
+        var frame = proposed
+        if tucked {
+            // Raise the tab as both edges of the closing panel enter the camera's shadow.
+            let inset = min(frame.minX - camera.minX, camera.maxX - frame.maxX)
+            let progress = max(0, min(1, inset / 12))
+            let top = bottom - 4 + (camera.minY - bottom + 4) * progress
+            frame.origin.y = min(camera.minY, top) - frame.height
+        } else if !belowMenuBar && frame.maxY > bottom {
+            // A spring reversal or a newly arrived item can narrow either wing mid-frame.
+            let left = max(frame.minX, camera.minX - space.leading)
+            let right = min(frame.maxX, camera.maxX + space.trailing)
+            frame.origin.x = left
+            frame.size.width = max(1, right - left)
+        }
+        return frame
     }
 }
 
@@ -219,6 +298,7 @@ private final class NotchContainer: NSView {
     private let silhouette = CAShapeLayer()
     private let fill = CAGradientLayer()
     var attached = true
+    var tucked = false
     var headerHeight = CGFloat(32)
     var compactCenterX: CGFloat?
 
@@ -249,7 +329,7 @@ private final class NotchContainer: NSView {
     func updateMask() {
         let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
         let openness = travel * travel * (3 - 2 * travel)
-        var shape = NotchOutline(attached: attached, expanded: false)
+        var shape = NotchOutline(attached: attached, expanded: false, tucked: tucked)
         shape.animatableData = .init(6 + (NotchOutline.expandedEar - 6) * openness, 14 + 6 * openness)
         let path = shape.path(in: bounds).cgPath
         // AppKit backing layers use a bottom-left origin. SwiftUI's notch shape
@@ -336,6 +416,9 @@ final class NotchPanelController: NSObject {
     private var container: NotchContainer?
     private var resize: NotchResize?
     private var targetFrame = CGRect.zero
+    private var resizeTop: CGFloat = 0
+    private var cameraBridge: CGRect?
+    private var menuBand: NotchMenuBand?
     private var stopFrames: (() -> Void)?
     private let conversations: NotchConversationModel
     private let media: MediaController
@@ -363,6 +446,13 @@ final class NotchPanelController: NSObject {
     private var displays: [NSScreen] = []
     private var preferredScreen: NSScreen?
     private let availableScreens: () -> [NSScreen]
+    private let readMenuBar: (@Sendable (MenuBarOccupancy) -> MenuBarOccupancy.Measurement?)?
+    private let menuQueue = DispatchQueue(label: "notch.menu-geometry", qos: .utility)
+    private var menuMeasurement: MenuBarOccupancy.Measurement?
+    private var menuOwnerObservation: NSKeyValueObservation?
+    private var menuGeneration = 0
+    private var menuReadPending = false
+    private var nextMenuRead: TimeInterval = 0
     private var screenUpdatePending = false
     private var suspended = false
     private let onDismiss: () -> Void
@@ -373,15 +463,17 @@ final class NotchPanelController: NSObject {
 
     var isReadingReminder: Bool {
         guard content.isReminder, panel.isVisible else { return false }
-        return activationFrame().contains(NSEvent.mouseLocation)
+        return containsPointer(NSEvent.mouseLocation)
     }
 
     init(onDismiss: @escaping () -> Void, onShowActivity: @escaping (Bool) -> Void,
          onSettings: @escaping () -> Void, conversations: NotchConversationModel? = nil,
          media: MediaController? = nil, audio: SystemAudio? = nil,
          availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens },
-         theme: NotchTheme? = nil) {
+         theme: NotchTheme? = nil,
+         readMenuBar: (@Sendable (MenuBarOccupancy) -> MenuBarOccupancy.Measurement?)? = { $0.read() }) {
         self.availableScreens = availableScreens
+        self.readMenuBar = readMenuBar
         self.theme = theme ?? .shared
         self.conversations = conversations ?? NotchConversationModel()
         self.media = media ?? .shared
@@ -406,6 +498,11 @@ final class NotchPanelController: NSObject {
         panel.dismiss = onDismiss
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        menuOwnerObservation = NSWorkspace.shared.observe(\.menuBarOwningApplication, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.menuOwnerChanged() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(menuOwnerChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         // Published changes are delivered before assignment. Read the settled pair of
         // player and system-output states on the next pass of the main queue.
         audioChanges = self.media.objectWillChange.merge(with: self.audio.objectWillChange)
@@ -448,6 +545,9 @@ final class NotchPanelController: NSObject {
 
     private func withdraw() {
         cancelResize()
+        invalidateMenuMeasurement()
+        cameraBridge = nil
+        menuBand = nil
         screenUpdatePending = false
         displays = []
         preferredScreen = nil
@@ -489,7 +589,7 @@ final class NotchPanelController: NSObject {
         content = next
         page = .activity
         fullHeight = false
-        hover = NotchHover(waitingForEntry: !activationFrame().contains(NSEvent.mouseLocation))
+        hover = NotchHover(waitingForEntry: !containsPointer(NSEvent.mouseLocation))
         refresh()
     }
 
@@ -499,7 +599,7 @@ final class NotchPanelController: NSObject {
         conversations.update(history: events)
         content = .activity
         self.fullHeight = fullHeight
-        hover = NotchHover(waitingForEntry: fullHeight && !activationFrame().contains(NSEvent.mouseLocation))
+        hover = NotchHover(waitingForEntry: fullHeight && !containsPointer(NSEvent.mouseLocation))
         refresh()
     }
 
@@ -526,7 +626,7 @@ final class NotchPanelController: NSObject {
         hover = NotchHover()
         guard isHoverEnabled, !suspended, !displays.isEmpty else { return }
         refresh()
-        hover.requiresExit = activationFrame().contains(NSEvent.mouseLocation)
+        hover.requiresExit = containsPointer(NSEvent.mouseLocation)
     }
 
     @objc private func screensChanged() {
@@ -542,11 +642,13 @@ final class NotchPanelController: NSObject {
 
     private func reloadScreens() {
         cancelResize() // A reconnected screen needs a new display link, even at identical coordinates.
+        invalidateMenuMeasurement()
         previousPointer = nil
         hover.since = nil
         hover.outsideSince = nil
         displays = availableScreens().filter { !$0.frame.isEmpty && $0.visibleFrame.height > 12 }
         preferredScreen = displays.first { $0.cameraHousing != nil }
+        sampleMenuBar()
         refresh(placeImmediately: true)
         scheduleHoverSampling(responsive: false)
     }
@@ -557,7 +659,66 @@ final class NotchPanelController: NSObject {
 
     private func activationFrame() -> CGRect {
         NotchHover.activationFrame(for: content, presented: panel.frame, target: targetFrame,
-            unnotchedScreenTop: preferredScreen == nil ? panel.screen?.frame.maxY : nil)
+            unnotchedScreenTop: nil)
+    }
+
+    private var wingSpace: CompactWingSpace {
+        menuMeasurement?.space ?? (readMenuBar == nil ? .unrestricted : .init(leading: 0, trailing: 0))
+    }
+
+    private func invalidateMenuMeasurement() {
+        menuGeneration += 1
+        menuMeasurement = nil
+        nextMenuRead = 0
+    }
+
+    @objc private func menuOwnerChanged() {
+        guard isHoverEnabled, !suspended, preferredScreen != nil, readMenuBar != nil else { return }
+        invalidateMenuMeasurement()
+        sampleMenuBar()
+        refresh(compactChanged: true)
+    }
+
+    private func sampleMenuBar() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let readMenuBar, !menuReadPending, now >= nextMenuRead,
+              let screen = preferredScreen, let camera = screen.cameraHousing,
+              let query = MenuBarOccupancy(display: screen, camera: camera) else { return }
+        menuReadPending = true
+        nextMenuRead = now + 0.45
+        let generation = menuGeneration
+        menuQueue.async { [weak self] in
+            let result = readMenuBar(query)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.menuReadPending = false
+                guard self.isHoverEnabled, !self.suspended else { return }
+                guard generation == self.menuGeneration else { self.sampleMenuBar(); return }
+                guard let display = self.preferredScreen, let camera = display.cameraHousing,
+                      MenuBarOccupancy(display: display, camera: camera) == query else {
+                    self.menuOwnerChanged()
+                    return
+                }
+                guard self.menuMeasurement != result else { return }
+                self.menuMeasurement = result
+                self.refresh(compactChanged: true)
+            }
+        }
+    }
+
+    private func containsPointer(_ point: CGPoint) -> Bool {
+        if let band = menuBand {
+            if point.y >= band.bottom && point.y <= band.camera.maxY {
+                guard point.x >= band.camera.minX - band.space.leading, point.x < band.camera.maxX + band.space.trailing else { return false }
+                if scene?.surface.layout.belowMenuBar == true {
+                    return cameraBridge?.contains(point) == true || (panel.frame.contains(point) && targetFrame.contains(point))
+                }
+            }
+        } else if let screen = panel.screen,
+                  point.y >= min(screen.visibleFrame.maxY, screen.frame.maxY - NSStatusBar.system.thickness) {
+            return false
+        }
+        return activationFrame().contains(point) || cameraBridge?.contains(point) == true
     }
 
     private func samplePointer() {
@@ -569,13 +730,17 @@ final class NotchPanelController: NSObject {
         // finish the resize so the next click or hover can start a fresh animation.
         if let resize, resize.sample(at: CACurrentMediaTime()).finished { advanceFrame() }
         let point = NSEvent.mouseLocation
+        if playbackActive || !activeProviders.isEmpty || content.expanded || content.isReminder ||
+            activationFrame().insetBy(dx: -30, dy: -22).contains(point) {
+            sampleMenuBar()
+        }
         if preferredScreen == nil, !content.expanded, let screen = screen(at: point), panel.screen != screen {
             refresh()
         }
         // The completion itself opens its exact result. Keep that click target in
         // place while the pointer rests on it, including during the resize.
         let frame = activationFrame()
-        let inside = frame.contains(point)
+        let inside = containsPointer(point)
         if content.isReminder && hover.waitingForEntry && !inside {
             scheduleHoverSampling(responsive: false)
             return // Untouched reminders use the delegate’s display timeout.
@@ -588,7 +753,7 @@ final class NotchPanelController: NSObject {
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
-            let overSound = playbackActive && point.x >= panel.frame.minX && point.x < panel.frame.maxX &&
+            let overSound = playbackActive && targetFrame.contains(point) &&
                 scene?.surface.layout.compact.isSoundWing(point.x, in: targetFrame) == true
             page = overSound ? .sound : .activity
             onShowActivity(false)
@@ -638,11 +803,37 @@ final class NotchPanelController: NSObject {
             panel.orderOut(nil)
             return
         }
+        if playbackActive || !activeProviders.isEmpty || content.expanded || content.isReminder {
+            // Menu extras can move while the bare camera is idle. Start from a safe layout
+            // until the first fresh window-list snapshot arrives.
+            if menuMeasurement != nil && ProcessInfo.processInfo.systemUptime - nextMenuRead > 1 {
+                menuMeasurement = nil
+            }
+            sampleMenuBar()
+        }
+        let space = wingSpace
+        let barHeight = menuMeasurement?.barHeight ?? 0
+        menuBand = chosen.cameraHousing.map { camera in
+            let bottom = min(chosen.visibleFrame.maxY, chosen.frame.maxY - max(camera.height, barHeight, NSStatusBar.system.thickness))
+            return NotchMenuBand(camera: camera, bottom: bottom, space: space)
+        }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
                                  recent: history.count, hasPlayback: playbackActive, activeProviders: activeProviders.count,
                                  hoverPreview: !fullHeight,
                                  shelfCount: page == .shelf ? FileShelf.shared.items.count : 0,
-                                 measuredBodyHeight: measuredHeights[page])
+                                 measuredBodyHeight: measuredHeights[page], wingSpace: space, menuBarHeight: barHeight,
+                                 canTuckUnderCamera: menuMeasurement?.canTuckUnderCamera == true)
+        if layout.belowMenuBar, let camera = chosen.cameraHousing {
+            // The pointer can stay over the camera or travel straight down from the
+            // wing that opened the panel. Neighbouring menu buttons keep their hover.
+            let compact = NotchLayout(screen: chosen, content: .idle, page: page,
+                active: activities.count, recent: 0, hasPlayback: playbackActive,
+                activeProviders: activeProviders.count, wingSpace: space, menuBarHeight: barHeight,
+                canTuckUnderCamera: menuMeasurement?.canTuckUnderCamera == true)
+            let bridge = compact.belowMenuBar ? camera : compact.frame
+            cameraBridge = CGRect(x: bridge.minX, y: layout.frame.maxY - 1, width: bridge.width,
+                                  height: chosen.frame.maxY - layout.frame.maxY + 2)
+        } else { cameraBridge = nil }
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, activeProviders: activeProviders, history: history, select: { [weak self] in self?.select($0) },
             toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
@@ -663,9 +854,8 @@ final class NotchPanelController: NSObject {
                 }
             })
         panel.acceptsKeyboard = content.expanded && fullHeight
-        let anchored = panel.screen == chosen &&
-                       abs(targetFrame.maxY - layout.frame.maxY) < 1
-        let animated = !placeImmediately && panel.isVisible && anchored &&
+        let wasBelow = scene?.surface.layout.belowMenuBar ?? false
+        let animated = !placeImmediately && panel.isVisible && panel.screen == chosen &&
                        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let scene {
             if animated && scene.surface.content.transitionID != surface.content.transitionID {
@@ -683,6 +873,7 @@ final class NotchPanelController: NSObject {
             panel.contentView = container
         }
         container?.attached = layout.attached
+        container?.tucked = layout.tuckedUnderCamera
         container?.headerHeight = layout.headerHeight
         if case .idle = content, layout.attached, panel.frame.height == layout.frame.height {
             container?.compactCenterX = layout.frame.midX
@@ -696,22 +887,50 @@ final class NotchPanelController: NSObject {
             panel.setFrame(layout.frame, display: true)
             returnKeyboardIfCollapsed()
         } else if targetFrame != layout.frame {
-            let now = CACurrentMediaTime()
-            let current = resize?.sample(at: now)
-            let size = current?.size ?? panel.frame.size
-            targetFrame = layout.frame
-            let opening = layout.frame.height > size.height ||
-                (layout.frame.height == size.height && layout.frame.width > size.width)
-            let wingResize = compactChanged && !content.expanded && !content.isReminder && abs(size.height - layout.frame.height) <= 16
-            resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: layout.frame.size,
-                                 began: now, opening: opening, playbackOnly: wingResize,
-                                 fromCenterX: current?.centerX ?? panel.frame.midX,
-                                 centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX)
-            scheduleFrames(on: chosen)
+            resizeWindow(to: layout, on: chosen, wasBelow: wasBelow, compactChanged: compactChanged)
         }
         container?.alignCompactContent()
         container?.updateMask()
         if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    private func resizeWindow(to layout: NotchLayout, on screen: NSScreen, wasBelow: Bool, compactChanged: Bool) {
+        let now = CACurrentMediaTime()
+        var current = resize?.sample(at: now)
+        var start = panel.frame
+        var endSize = layout.frame.size
+        resizeTop = layout.frame.maxY
+
+        // When a wide sheet crosses the menu row, unfold or retract below the row.
+        // The final compact frame can then return to the camera without sweeping across icons.
+        if layout.belowMenuBar && start.maxY > resizeTop + 0.5 {
+            start.size.height = max(1, min(start.height, resizeTop - start.minY))
+            start.origin.y = resizeTop - start.height
+        } else if !layout.belowMenuBar && wasBelow && !content.expanded && !content.isReminder {
+            resizeTop = start.maxY
+            endSize.height = 1
+        } else if layout.tuckedUnderCamera && start.maxY < resizeTop {
+            resizeTop = start.maxY
+        }
+        start = safePresentationFrame(start, layout: layout)
+        if start != panel.frame {
+            current = nil
+            panel.setFrame(start, display: true)
+        }
+
+        let size = current?.size ?? start.size
+        targetFrame = layout.frame
+        let opening = endSize.height > size.height || (endSize.height == size.height && endSize.width > size.width)
+        let wings = compactChanged && !content.expanded && !content.isReminder && abs(size.height - endSize.height) <= 16
+        resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: endSize,
+                             began: now, opening: opening, playbackOnly: wings,
+                             fromCenterX: current?.centerX ?? start.midX,
+                             centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX)
+        scheduleFrames(on: screen)
+    }
+
+    private func safePresentationFrame(_ proposed: CGRect, layout: NotchLayout) -> CGRect {
+        menuBand?.constrain(proposed, belowMenuBar: layout.belowMenuBar, tucked: layout.tuckedUnderCamera) ?? proposed
     }
 
     private func updateBodyHeight(_ height: CGFloat, for measuredPage: NotchPage) {
@@ -747,8 +966,11 @@ final class NotchPanelController: NSObject {
             returnKeyboardIfCollapsed()
         } else {
             let size = tick.size
-            panel.setFrame(CGRect(x: tick.centerX - size.width / 2, y: targetFrame.maxY - size.height,
-                                  width: size.width, height: size.height), display: true)
+            let frame = CGRect(x: tick.centerX - size.width / 2, y: resizeTop - size.height,
+                               width: size.width, height: size.height)
+            if let layout = scene?.surface.layout {
+                panel.setFrame(safePresentationFrame(frame, layout: layout), display: true)
+            }
         }
         container?.alignCompactContent()
     }

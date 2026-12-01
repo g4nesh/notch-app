@@ -22,14 +22,12 @@ import Testing
                             #expect(left + size <= metrics.leadingWidth || left >= metrics.leadingWidth + camera)
                         }
                     }
-                    for index in 0..<count {
-                        let left = metrics.outerInset + CGFloat(index) * (metrics.agentMark + CompactNotchMetrics.agentSpacing)
-                        checkGlyph(left: left, size: metrics.agentMark)
-                    }
-                    if playing {
-                        checkGlyph(left: metrics.playerStart, size: metrics.playerSize)
-                        checkGlyph(left: metrics.barsStart, size: CompactNotchMetrics.barsSize)
-                        let gap = metrics.barsStart - (metrics.playerStart + metrics.playerSize)
+                    #expect(metrics.placements.count == count + (playing ? 2 : 0))
+                    for placement in metrics.placements { checkGlyph(left: placement.start, size: placement.size) }
+                    if playing,
+                       let player = metrics.placements.first(where: { $0.indicator == .player }),
+                       let bars = metrics.placements.first(where: { $0.indicator == .bars }) {
+                        let gap = bars.start - (player.start + player.size)
                         #expect(gap >= camera)
                         // An external display needs only normal inter-icon spacing.
                         if camera == 0 { #expect(gap <= 8) }
@@ -68,7 +66,7 @@ import Testing
         access: { _, _ in .ask }, read: { _, _ in nil }, send: { _, _, _ in })
     let media = MediaController(client: client, observe: false)
     let controller = NotchPanelController(onDismiss: {}, onShowActivity: { _ in }, onSettings: {},
-        media: media, audio: SystemAudio(observe: false))
+        media: media, audio: SystemAudio(observe: false), readMenuBar: nil)
     controller.setEnabled(true)
     defer { controller.setEnabled(false) }
     let window = try #require(app.windows.first { $0.title == "Agent activity" && !existing.contains($0.windowNumber) })

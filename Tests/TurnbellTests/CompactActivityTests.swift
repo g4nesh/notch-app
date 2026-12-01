@@ -19,19 +19,18 @@ import Testing
                 }
                 #expect(!sound(at: -1))
                 #expect(!sound(at: frame.width + 1))
-                for index in 0..<count {
-                    let left = metrics.outerInset + CGFloat(index) * (metrics.agentMark + CompactNotchMetrics.agentSpacing)
-                    #expect(!sound(at: left + 0.1))
-                    #expect(!sound(at: left + metrics.agentMark - 0.1))
+                for mark in metrics.placements {
+                    #expect(sound(at: mark.start + 0.1) == mark.indicator.opensSound)
+                    #expect(sound(at: mark.start + mark.size - 0.1) == mark.indicator.opensSound)
                 }
-                if count > 0 {
-                    let visualGap = metrics.playerStart - (metrics.outerInset + metrics.agentGroupWidth)
+                if count > 0,
+                   let agent = metrics.placements.last(where: { !$0.indicator.opensSound }),
+                   let player = metrics.placements.first(where: { $0.indicator == .player }) {
+                    let visualGap = player.start - (agent.start + agent.size)
                     #expect((0...5).contains(visualGap))
-                    #expect(!sound(at: metrics.playerHitStart - 0.1))
-                    #expect(sound(at: metrics.playerHitStart + 0.1))
+                    #expect(!sound(at: player.hit.lowerBound - 0.1))
+                    #expect(sound(at: player.hit.lowerBound + 0.1))
                 }
-                #expect(sound(at: metrics.playerStart + metrics.playerSize / 2))
-                #expect(sound(at: metrics.barsStart + CompactNotchMetrics.barsSize / 2))
                 if camera > 0 {
                     #expect(!sound(at: metrics.leadingWidth + 0.1))
                     #expect(!sound(at: metrics.leadingWidth + camera / 2))
@@ -51,7 +50,7 @@ import Testing
         access: { _, _ in .ask }, read: { _, _ in nil }, send: { _, _, _ in }
     ), observe: false)
     let controller = NotchPanelController(onDismiss: {}, onShowActivity: { _ in }, onSettings: {},
-                                         media: media, audio: SystemAudio(observe: false))
+                                         media: media, audio: SystemAudio(observe: false), readMenuBar: nil)
     controller.setEnabled(true)
     defer { controller.setEnabled(false) }
     let panel = try #require(app.windows.first { $0.title == "Agent activity" && !previousWindows.contains(ObjectIdentifier($0)) })
