@@ -9,8 +9,10 @@ struct MenuBarOccupancyTests {
 
     private func measure(_ windows: [MenuBarOccupancy.Window], titles: [CGRect]?,
                          display: CGRect = CGRect(x: 0, y: 0, width: 1512, height: 982),
-                         camera: CGRect = CGRect(x: 663, y: 0, width: 185, height: 32)) -> MenuBarOccupancy.Measurement {
-        MenuBarOccupancy(displayBounds: display, cameraBounds: camera, minimumHeight: 32, menuOwnerPID: nil)
+                         camera: CGRect = CGRect(x: 663, y: 0, width: 185, height: 32),
+                         menuBarUnavailable: Bool = false) -> MenuBarOccupancy.Measurement {
+        MenuBarOccupancy(displayBounds: display, cameraBounds: camera, minimumHeight: 32, menuOwnerPID: nil,
+                          menuBarUnavailable: menuBarUnavailable)
             .measure(windows: windows, menuItems: titles)
     }
 
@@ -23,7 +25,6 @@ struct MenuBarOccupancyTests {
         #expect(geometry.space.leading == 85)
         #expect(geometry.space.trailing == 15)
         #expect(geometry.barHeight == 37)
-        #expect(geometry.canTuckUnderCamera)
     }
 
     @Test func wrappedTitlesBlockTheRightSideEvenWhenTheFirstStatusItemIsFarAway() {
@@ -38,32 +39,32 @@ struct MenuBarOccupancyTests {
         let missingMenu = measure([backdrop], titles: nil)
         #expect(missingMenu.space.leading == 0 && missingMenu.space.trailing == 0)
         #expect(missingMenu.barHeight == 37)
-        #expect(missingMenu.canTuckUnderCamera)
         let missingStatus = measure([backdrop], titles: [CGRect(x: 500, y: 0, width: 52, height: 37)])
         #expect(missingStatus.space.leading == 105 && missingStatus.space.trailing == 0)
     }
 
-    @Test func tuckRequiresNativeBarAndChecksTheExposedStripBelowTheCamera() {
-        let row = CGRect(x: 0, y: 0, width: 1512, height: 37)
-        let native = MenuBarOccupancy.Window(level: menu, frame: row, isWindowServer: true)
-        #expect(!measure([], titles: nil).canTuckUnderCamera)
-        #expect(!measure([.init(level: menu, frame: row)], titles: nil).canTuckUnderCamera)
-        #expect(!measure([native, .init(level: status, frame: CGRect(x: 846, y: 1, width: 20, height: 35))],
-                         titles: nil).canTuckUnderCamera)
-        #expect(!measure([native, .init(level: status + 4, frame: CGRect(x: 590, y: 33, width: 890, height: 90))],
-                         titles: nil).canTuckUnderCamera)
-        #expect(!measure([native], titles: [CGRect(x: 648, y: 1, width: 35, height: 35)]).canTuckUnderCamera)
-        #expect(measure([native, .init(level: status, frame: CGRect(x: 848, y: 1, width: 20, height: 35))],
-                        titles: [CGRect(x: 660, y: 0, width: 35, height: 32)]).canTuckUnderCamera)
+    @Test func hardHiddenPresentationRequiresTheMenuBackdropToBeGone() {
+        let noEvidence = measure([], titles: nil)
+        #expect(noEvidence.space.leading == 0 && noEvidence.space.trailing == 0)
+        let native = MenuBarOccupancy.Window(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 37), isWindowServer: true)
+        let transitioning = measure([native], titles: nil, menuBarUnavailable: true)
+        #expect(transitioning.space.leading == 0 && transitioning.space.trailing == 0)
+        let hidden = measure([], titles: nil, menuBarUnavailable: true)
+        #expect(hidden.space.leading == 663 && hidden.space.trailing == 664)
     }
 
-    @Test func tuckedPanelDoesNotBlockItselfAndOwnStatusItemStillCounts() {
-        let native = MenuBarOccupancy.Window(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 37), isWindowServer: true)
-        let belowCamera = CGRect(x: 715, y: 32, width: 80, height: 28)
+    @Test func hardHiddenMenusStillRespectAppOverlaysAndTheNativeStatusItem() {
         let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
-        #expect(measure([native, .init(level: status + 1, frame: belowCamera, ownerPID: ownPID)], titles: nil).canTuckUnderCamera)
-        #expect(!measure([native, .init(level: status, frame: belowCamera, ownerPID: ownPID)], titles: nil).canTuckUnderCamera)
-        #expect(!measure([native, .init(level: status + 1, frame: belowCamera, ownerPID: -1)], titles: nil).canTuckUnderCamera)
+        let windows: [MenuBarOccupancy.Window] = [
+            .init(level: status + 1, frame: CGRect(x: 600, y: 0, width: 300, height: 32), ownerPID: ownPID),
+            .init(level: status, frame: CGRect(x: 869, y: 0, width: 32, height: 37), ownerPID: ownPID),
+            .init(level: status + 4, frame: CGRect(x: 520, y: 3, width: 56, height: 80))
+        ]
+        let hidden = measure(windows, titles: nil, menuBarUnavailable: true)
+        #expect(hidden.space.leading == 81 && hidden.space.trailing == 15)
+        let blocked = measure(windows + [.init(level: status + 1, frame: CGRect(x: 590, y: 0, width: 310, height: 48))],
+                              titles: nil, menuBarUnavailable: true)
+        #expect(blocked.space.leading == 0 && blocked.space.trailing == 0)
     }
 
     @Test func anOffsetDisplayIgnoresNeighboringMenuBarsTallWindowsAndFullWidthSurfaces() {

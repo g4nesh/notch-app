@@ -174,11 +174,12 @@ struct NotchConversationView: View {
                     Text(event.source.displayName)
                         .font(.system(size: 11, weight: .medium))
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: layout.cameraWidth)
+                Color.clear.frame(width: layout.headerCameraWidth)
                 Text(result.finishedAt, format: .dateTime.hour().minute())
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .trailing)
-            }.frame(height: layout.headerHeight)
+            }.frame(height: layout.headerRowHeight)
+                .padding(.top, layout.headerTopInset)
 
             HStack(spacing: 8) {
                 iconButton("chevron.left", "Back to activity", back)

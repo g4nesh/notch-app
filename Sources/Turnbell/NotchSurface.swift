@@ -70,7 +70,7 @@ struct NotchSurface: View {
 
     private var handle: some View {
         let metrics = layout.compact
-        let wingHeight = layout.frame.height
+        let wingHeight = layout.compactRowHeight
         let names = activeProviders.map(\.displayName).joined(separator: " and ")
         return Button(action: open) {
             ZStack(alignment: .leading) {
@@ -86,12 +86,13 @@ struct NotchSurface: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            .frame(width: layout.frame.width, height: layout.frame.height)
+            .frame(width: layout.frame.width, height: wingHeight)
+            .padding(.top, layout.compactRowTop)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(active ? "Open Activity, \(names) running, \(activities.count) active" : "Open agent activity")
-        .overlay(alignment: .leading) {
+        .overlay(alignment: .topLeading) {
             if let compactPlayback {
                 ZStack(alignment: .leading) {
                     ForEach(metrics.placements, id: \.indicator) { mark in
@@ -114,7 +115,8 @@ struct NotchSurface: View {
                         }
                     }
                 }
-                .frame(width: layout.frame.width, alignment: .leading)
+                .frame(width: layout.frame.width, height: wingHeight, alignment: .leading)
+                .padding(.top, layout.compactRowTop)
                 .buttonStyle(.plain)
             }
         }
@@ -129,13 +131,14 @@ struct NotchSurface: View {
                             NotchAgentMark(source: event.source, size: 13)
                             Text(event.source.displayName).font(.system(size: 11, weight: .semibold))
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        Color.clear.frame(width: layout.cameraWidth)
+                        Color.clear.frame(width: layout.headerCameraWidth)
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(accent)
                             Text("Finished").font(.system(size: 10, weight: .medium))
                         }.frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .frame(height: layout.headerHeight)
+                    .frame(height: layout.headerRowHeight)
+                    .padding(.top, layout.headerTopInset)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(event.project)
@@ -172,13 +175,14 @@ struct NotchSurface: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(active ? accent : secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: layout.cameraWidth)
+                Color.clear.frame(width: layout.headerCameraWidth)
                 PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .frame(height: layout.headerHeight)
+            .frame(height: layout.headerRowHeight)
             .contentShape(Rectangle())
             .onTapGesture(perform: toggleHeight)
             .help(fullHeight ? "Compact view" : "Taller view")
+            .padding(.top, layout.headerTopInset)
             HStack(spacing: 4) {
                 tab(.activity, name: "Activity", symbol: "waveform.path.ecg")
                 tab(.sound, name: "Sound", symbol: soundPlaying ? "waveform" : "speaker.wave.2")

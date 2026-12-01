@@ -104,11 +104,12 @@ struct AppReminderView: View {
                         AppMark(bundleID: reminder.bundleID, fallback: "bell", size: 15)
                         Text(reminder.source).font(.system(size: 10, weight: .semibold)).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    Color.clear.frame(width: layout.cameraWidth)
+                    Color.clear.frame(width: layout.headerCameraWidth)
                     Image(systemName: reminder.canOpen ? "arrow.up.forward" : "xmark")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                }.frame(height: layout.headerHeight)
+                }.frame(height: layout.headerRowHeight)
+                .padding(.top, layout.headerTopInset)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: reminder.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     if !reminder.detail.isEmpty {

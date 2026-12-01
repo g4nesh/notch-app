@@ -18,7 +18,7 @@ To build from source with Swift 6 or later, run `./scripts/build-app.sh` from th
 
 Hover over the camera or click the menu-bar icon to open the panel. Move the pointer away to close it. On a display without a camera cutout, hover over the handle at the top center. Right-click the menu-bar icon for **Settings & diagnostics**, **Open at Login**, and reminder controls. In **Settings & diagnostics → Appearance**, choose an accent preset or a custom color, toggle playback animation independently, or use **Reset** to restore the defaults.
 
-The indicators use the available space beside the camera. When the menu bar is crowded or macOS keeps the menu positions private, they sit in a small strip just below it. You can hover over either the camera or the strip. On external displays, the panel stays within the space available above or beside the Dock.
+The notch unfolds from the camera and closes back into it. Indicators use the space beside the camera when it is available. If the menu is crowded or macOS keeps its positions private, the indicators run along the notch’s lower edge. Menu buttons such as Slack remain clickable throughout the animation. On external displays the floating panel stays clear of the menu bar and Dock.
 
 | Tab | What you can do |
 | --- | --- |

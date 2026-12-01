@@ -54,6 +54,17 @@ struct CompactNotchMetrics {
         placements = leading.placements(at: 0) + trailing.placements(at: leading.width + cameraWidth)
     }
 
+    init(centering row: Self, belowCameraWidth cameraWidth: CGFloat) {
+        width = max(cameraWidth, row.width + 24)
+        leadingWidth = (width - cameraWidth) / 2
+        trailingWidth = leadingWidth
+        let origin = (width - row.width) / 2
+        placements = row.placements.map {
+            Placement(indicator: $0.indicator, start: origin + $0.start, size: $0.size,
+                      hit: (origin + $0.hit.lowerBound)..<(origin + $0.hit.upperBound))
+        }
+    }
+
     func isSoundWing(_ x: CGFloat, in frame: CGRect) -> Bool {
         let local = x - frame.minX
         return placements.contains { $0.indicator.opensSound && $0.hit.contains(local) }

@@ -1,23 +1,58 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Turnbell
 
-@Test func changingMenuAnchorsKeepsEveryIntermediateFrameClearOfSlack() {
+@Test func crowdedMenuUsesTheOriginalOpeningAndClosingTiming() {
+    let originalCompact = CGSize(width: 279, height: 32), originalOpen = CGSize(width: 403, height: 195)
+    let crowdedCompact = CGSize(width: 185, height: 62), crowdedOpen = CGSize(width: 403, height: 225)
+    for opening in [true, false] {
+        let oldStart = opening ? originalCompact : originalOpen, oldEnd = opening ? originalOpen : originalCompact
+        let start = opening ? crowdedCompact : crowdedOpen, end = opening ? crowdedOpen : crowdedCompact
+        let old = NotchResize(from: oldStart, velocity: .zero, target: oldEnd, began: 0, opening: opening)
+        let adapted = NotchResize(from: start, velocity: .zero, target: end, began: 0, opening: opening,
+                                  timingDistance: max(abs(oldEnd.width - oldStart.width), abs(oldEnd.height - oldStart.height)))
+        for ms in stride(from: 0, through: 400, by: 5) {
+            let t = Double(ms) / 1000, a = old.sample(at: t), b = adapted.sample(at: t)
+            #expect(a.finished == b.finished)
+            let widthPhase = (a.size.width - oldStart.width) / (oldEnd.width - oldStart.width)
+            let heightPhase = (a.size.height - oldStart.height) / (oldEnd.height - oldStart.height)
+            #expect(abs(b.size.width - (start.width + widthPhase * (end.width - start.width))) < 0.00001)
+            #expect(abs(b.size.height - (start.height + heightPhase * (end.height - start.height))) < 0.00001)
+        }
+    }
+}
+
+@Test func transparentMenuCutoutPreservesTheConnectedCenterAndWideBody() {
+    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
+    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 50, trailing: 15))
+    for width in stride(from: CGFloat(185), through: 405, by: 4) {
+        let frame = CGRect(x: camera.midX - width / 2, y: 982 - width / 2, width: width, height: width / 2)
+        let shape = CGPath(rect: CGRect(origin: .zero, size: frame.size), transform: nil)
+        let mask = band.mask(shape, in: frame)
+        func painted(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            mask.contains(CGPoint(x: x - frame.minX, y: y - frame.minY))
+        }
+        #expect(!painted(870, 945) && !painted(885, 960) && !painted(900, 981))
+        #expect(painted(camera.midX, 981) && painted(camera.midX, band.bottom - 1))
+        #expect(painted(frame.maxX - 2, band.bottom - 12))
+    }
+}
+
+@Test func onlyTheMenuStripeLosesWidthDuringAnAnchoredExpansion() {
     let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
     let slack = CGRect(x: 869, y: 945, width: 32, height: 37)
     let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 130, trailing: 15))
-    var tops: [CGFloat] = []
-    for width in stride(from: CGFloat(430), through: 82, by: -1) {
-        let proposed = CGRect(x: camera.midX - width / 2, y: 875, width: width, height: 75)
-        let frame = band.constrain(proposed, belowMenuBar: true, tucked: true)
-        #expect(!frame.intersects(slack))
-        tops.append(frame.maxY)
-        // Also covers the short band between the physical camera bottom and the system menu bottom.
-        let inline = band.constrain(proposed, belowMenuBar: false, tucked: false)
-        #expect(inline.maxX <= slack.minX - 6)
+    for width in stride(from: CGFloat(185), through: 430, by: 1) {
+        let proposed = CGRect(x: camera.midX - width / 2, y: camera.maxY - 75, width: width, height: 75)
+        let stripe = band.clearRect(in: proposed)
+        #expect(stripe.maxY == camera.maxY && stripe.minY == band.bottom)
+        #expect(!stripe.intersects(slack) && stripe.maxX <= slack.minX - 6)
+        #expect(stripe.contains(camera))
+        let body = CGRect(x: proposed.minX, y: proposed.minY, width: proposed.width, height: band.bottom - proposed.minY)
+        #expect(body.width == width && !body.intersects(slack))
     }
-    #expect(tops.first == band.bottom - 4 && tops.last == camera.minY)
-    #expect(zip(tops, tops.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 1 })
+    #expect(band.clearRect(in: CGRect(x: 300, y: 650, width: 100, height: 30)).isNull)
 }
 
 @Test func hoverMorphStagesWidthAndHeightWithoutRecoil() {

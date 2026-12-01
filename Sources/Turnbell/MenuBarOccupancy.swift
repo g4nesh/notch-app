@@ -7,7 +7,6 @@ struct MenuBarOccupancy: Equatable, Sendable {
     struct Measurement: Equatable, Sendable {
         let space: CompactWingSpace
         let barHeight: CGFloat
-        var canTuckUnderCamera = false
     }
 
     struct Window {
@@ -21,6 +20,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
     let cameraBounds: CGRect
     let minimumHeight: CGFloat
     let menuOwnerPID: pid_t?
+    let menuBarUnavailable: Bool
 
     @MainActor
     init?(display: NSScreen, camera: CGRect) {
@@ -34,14 +34,16 @@ struct MenuBarOccupancy: Equatable, Sendable {
                                        y: bounds.minY + screen.maxY - camera.maxY,
                                        width: camera.width, height: camera.height),
                   minimumHeight: max(camera.height, screen.maxY - display.visibleFrame.maxY),
-                  menuOwnerPID: NSWorkspace.shared.menuBarOwningApplication?.processIdentifier)
+                  menuOwnerPID: NSWorkspace.shared.menuBarOwningApplication?.processIdentifier,
+                  menuBarUnavailable: NSApp?.currentSystemPresentationOptions.contains(.hideMenuBar) == true)
     }
 
-    init(displayBounds: CGRect, cameraBounds: CGRect, minimumHeight: CGFloat, menuOwnerPID: pid_t?) {
+    init(displayBounds: CGRect, cameraBounds: CGRect, minimumHeight: CGFloat, menuOwnerPID: pid_t?, menuBarUnavailable: Bool = false) {
         self.displayBounds = displayBounds
         self.cameraBounds = cameraBounds
         self.minimumHeight = minimumHeight
         self.menuOwnerPID = menuOwnerPID
+        self.menuBarUnavailable = menuBarUnavailable
     }
 
     func read() -> Measurement? {
@@ -57,7 +59,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
             return Window(level: level, frame: frame, isWindowServer: systemBackdrop,
                           ownerPID: entry[kCGWindowOwnerPID as String] as? Int)
         }
-        return measure(windows: windows, menuItems: menuItemFrames())
+        return measure(windows: windows, menuItems: menuBarUnavailable ? nil : menuItemFrames())
     }
 
     private static let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
@@ -86,7 +88,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
                 frame.maxX >= displayBounds.maxX - 2
             if isBackdrop {
                 hasNativeBar = true
-            } else {
+            } else if menuBarUnavailable {
                 obstacles.append(frame)
             }
             let isItem = window.level == Self.statusLevel && meetsBar(frame) && frame.width < displayBounds.width / 2
@@ -94,25 +96,20 @@ struct MenuBarOccupancy: Equatable, Sendable {
             if isBackdrop || isItem { height = max(height, frame.maxY - displayBounds.minY) }
         }
 
-        // The native menu lays its titles on either side of the physical camera. A narrow
-        // fallback can meet its bottom edge if the exposed strip is free of status-item hit
-        // targets, measured menu titles, and other elevated windows such as a menu manager.
-        let stripBottom = max(cameraBounds.maxY + 1, displayBounds.minY + height)
-        let canTuck = hasNativeBar && !(obstacles + (menuItems ?? [])).contains { frame in
-            !frame.isEmpty && frame.maxX > cameraBounds.minX && frame.minX < cameraBounds.maxX &&
-                frame.maxY > cameraBounds.maxY && frame.minY < stripBottom
-        }
-        // Front-app menus share a single WindowServer backdrop and can continue beyond the
-        // camera on the right. Without their per-item bounds neither side is known to be clear.
+        // Hard-hidden menus are unavailable even when the pointer reaches the top. Require
+        // both AppKit's explicit state and the disappearance of the native menu backdrop.
+        // Autohiding, a missing AX grant, and an unreadable title list never imply free space.
+        let hidden = menuBarUnavailable && !hasNativeBar
         let titles = menuItems?.filter(meetsBar) ?? []
-        guard !titles.isEmpty else {
-            return Measurement(space: CompactWingSpace(leading: 0, trailing: 0), barHeight: height, canTuckUnderCamera: canTuck)
+        guard hidden || !titles.isEmpty else {
+            return Measurement(space: CompactWingSpace(leading: 0, trailing: 0), barHeight: height)
         }
-
         var leading = cameraBounds.minX - displayBounds.minX
-        // If WindowServer didn't report any status items on this display, don't infer a clear right edge.
-        var trailing = status.isEmpty ? 0 : displayBounds.maxX - cameraBounds.maxX
-        for frame in titles + status {
+        var trailing = hidden || !status.isEmpty ? displayBounds.maxX - cameraBounds.maxX : 0
+        // Even in a presentation, other apps can put controls or windows beside the camera.
+        let band = CGRect(x: displayBounds.minX, y: displayBounds.minY, width: displayBounds.width, height: height)
+        let occupied = hidden ? obstacles.filter { $0.intersects(band) } : titles + status
+        for frame in occupied {
             if frame.minX < cameraBounds.minX {
                 leading = min(leading, max(0, cameraBounds.minX - frame.maxX - Self.gutter))
             }
@@ -120,7 +117,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
                 trailing = min(trailing, max(0, frame.minX - cameraBounds.maxX - Self.gutter))
             }
         }
-        return Measurement(space: CompactWingSpace(leading: leading, trailing: trailing), barHeight: height, canTuckUnderCamera: canTuck)
+        return Measurement(space: CompactWingSpace(leading: leading, trailing: trailing), barHeight: height)
     }
 
     private func menuItemFrames() -> [CGRect]? {
