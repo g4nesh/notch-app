@@ -20,12 +20,13 @@ struct MenuBarOccupancyTests {
         let geometry = measure([
             .init(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 37), isWindowServer: true),
             .init(level: status, frame: CGRect(x: 869, y: 0, width: 32, height: 37)),
-            .init(level: status + 1, frame: CGRect(x: 602, y: 0, width: 282, height: 32))
+            .init(level: status + 1, frame: CGRect(x: 602, y: 0, width: 282, height: 32),
+                  ownerPID: Int(ProcessInfo.processInfo.processIdentifier))
         ], titles: [CGRect(x: 530, y: 0, width: 42, height: 37)])
         #expect(geometry.space.leading == 85)
         #expect(geometry.space.trailing == 15)
         #expect(geometry.barHeight == 37)
-        #expect(geometry.canUseCameraUnderside)
+        #expect(geometry.compactSpace == geometry.space)
     }
 
     @Test func wrappedTitlesBlockTheRightSideEvenWhenTheFirstStatusItemIsFarAway() {
@@ -33,6 +34,7 @@ struct MenuBarOccupancyTests {
             .init(level: status, frame: CGRect(x: 1139, y: 0, width: 76, height: 37))
         ], titles: [CGRect(x: 590, y: 1, width: 70, height: 30), CGRect(x: 848, y: 1, width: 65, height: 30)])
         #expect(geometry.space.leading == 0 && geometry.space.trailing == 0)
+        #expect(geometry.compactSpace == geometry.space)
     }
 
     @Test func unobservableMenuOrMissingStatusMetadataDoesNotImplyFreeSpace() {
@@ -40,7 +42,7 @@ struct MenuBarOccupancyTests {
         let missingMenu = measure([backdrop], titles: nil)
         #expect(missingMenu.space.leading == 0 && missingMenu.space.trailing == 0)
         #expect(missingMenu.barHeight == 37)
-        #expect(missingMenu.canUseCameraUnderside)
+        #expect(missingMenu.compactSpace == CompactWingSpace(leading: 96, trailing: 96))
         let missingStatus = measure([backdrop], titles: [CGRect(x: 500, y: 0, width: 52, height: 37)])
         #expect(missingStatus.space.leading == 105 && missingStatus.space.trailing == 0)
     }
@@ -48,13 +50,13 @@ struct MenuBarOccupancyTests {
     @Test func hardHiddenPresentationRequiresTheMenuBackdropToBeGone() {
         let noEvidence = measure([], titles: nil)
         #expect(noEvidence.space.leading == 0 && noEvidence.space.trailing == 0)
-        #expect(!noEvidence.canUseCameraUnderside)
+        #expect(noEvidence.compactSpace == CompactWingSpace(leading: 96, trailing: 96))
         let native = MenuBarOccupancy.Window(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 37), isWindowServer: true)
         let transitioning = measure([native], titles: nil, menuBarUnavailable: true)
         #expect(transitioning.space.leading == 0 && transitioning.space.trailing == 0)
         let hidden = measure([], titles: nil, menuBarUnavailable: true)
         #expect(hidden.space.leading == 663 && hidden.space.trailing == 664)
-        #expect(hidden.canUseCameraUnderside)
+        #expect(hidden.compactSpace == hidden.space)
     }
 
     @Test func hardHiddenMenusStillRespectAppOverlaysAndTheNativeStatusItem() {
@@ -69,30 +71,47 @@ struct MenuBarOccupancyTests {
         let blocked = measure(windows + [.init(level: status + 1, frame: CGRect(x: 590, y: 0, width: 310, height: 48))],
                               titles: nil, menuBarUnavailable: true)
         #expect(blocked.space.leading == 0 && blocked.space.trailing == 0)
-        #expect(!blocked.canUseCameraUnderside)
+        #expect(blocked.compactSpace == blocked.space)
     }
 
-    @Test func onlyAClearStripBelowThePhysicalCameraCanHoldThePlaybackTab() {
+    @Test func noAccessibilityUsesTheActualSlackHitTargetAndIgnoresChromeRowBacking() {
         let row = CGRect(x: 0, y: 0, width: 1512, height: 37)
+        let chrome = MenuBarOccupancy.Window(level: status + 1, frame: row)
         let native = MenuBarOccupancy.Window(level: menu, frame: row, isWindowServer: true)
-        let underCamera = CGRect(x: 705, y: 33, width: 50, height: 32)
-        let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
-        #expect(!measure([.init(level: menu, frame: row)], titles: nil).canUseCameraUnderside)
-        #expect(measure([native, .init(level: status + 1, frame: underCamera, ownerPID: ownPID)], titles: nil).canUseCameraUnderside)
-        #expect(!measure([native, .init(level: status, frame: underCamera, ownerPID: ownPID)], titles: nil).canUseCameraUnderside)
-        #expect(!measure([native, .init(level: status + 1, frame: underCamera, ownerPID: -1)], titles: nil).canUseCameraUnderside)
-        #expect(!measure([native], titles: [CGRect(x: 648, y: 0, width: 35, height: 35)]).canUseCameraUnderside)
-        #expect(measure([native, .init(level: status, frame: CGRect(x: 848, y: 0, width: 20, height: 37))],
-                        titles: [CGRect(x: 660, y: 0, width: 35, height: 32)]).canUseCameraUnderside)
+        let slack = MenuBarOccupancy.Window(level: status, frame: CGRect(x: 869, y: 0, width: 32, height: 37))
+        let cursor = MenuBarOccupancy.Window(level: Int(CGWindowLevelForKey(.cursorWindow)),
+                                             frame: CGRect(x: 655, y: 3, width: 11, height: 18))
+        for windows in [[chrome], [chrome, native]] {
+            let open = measure(windows, titles: nil)
+            #expect(open.compactSpace == CompactWingSpace(leading: 96, trailing: 96))
+            let crowded = measure(windows + [slack, cursor], titles: nil)
+            #expect(crowded.compactSpace == CompactWingSpace(leading: 96, trailing: 15))
+            #expect(crowded.space == CompactWingSpace(leading: 0, trailing: 0))
+        }
     }
 
-    @Test func anOffsetDisplayIgnoresNeighboringMenuBarsTallWindowsAndFullWidthSurfaces() {
+    @Test func compactWindowsLimitOnlyTheSideTheyActuallyTouch() {
+        let nearLeft = MenuBarOccupancy.Window(level: status + 1, frame: CGRect(x: 568, y: 0, width: 60, height: 31))
+        let outsideRow = MenuBarOccupancy.Window(level: status + 2, frame: CGRect(x: 640, y: 38, width: 280, height: 90))
+        let ownPanel = MenuBarOccupancy.Window(level: status + 1, frame: CGRect(x: 625, y: 0, width: 260, height: 32),
+                                              ownerPID: Int(ProcessInfo.processInfo.processIdentifier))
+        let ownStatus = MenuBarOccupancy.Window(level: status, frame: CGRect(x: 855, y: 0, width: 31, height: 37),
+                                               ownerPID: Int(ProcessInfo.processInfo.processIdentifier))
+        let result = measure([nearLeft, outsideRow, ownPanel, ownStatus], titles: nil)
+        #expect(result.compactSpace == CompactWingSpace(leading: 29, trailing: 1))
+        let known = measure([nearLeft, outsideRow, ownPanel, ownStatus],
+                            titles: [CGRect(x: 200, y: 0, width: 40, height: 35)])
+        #expect(known.space == result.compactSpace)
+        #expect(known.space == known.compactSpace)
+    }
+
+    @Test func anOffsetDisplayIgnoresNeighboringMenuBarsWindowsBelowTheRowAndFullWidthSurfaces() {
         let screen = CGRect(x: -100, y: -982, width: 1512, height: 982)
         let camera = CGRect(x: 563, y: -982, width: 185, height: 32)
         let geometry = measure([
             .init(level: status, frame: CGRect(x: 748, y: 0, width: 35, height: 37)),
             .init(level: status, frame: CGRect(x: -100, y: -982, width: 1512, height: 37)),
-            .init(level: status, frame: CGRect(x: 750, y: -982, width: 35, height: 400)),
+            .init(level: status, frame: CGRect(x: 750, y: -945, width: 35, height: 400)),
             .init(level: status, frame: CGRect(x: 795, y: -982, width: 35, height: 37))
         ], titles: [CGRect(x: 500, y: -982, width: 30, height: 37), CGRect(x: 563, y: 0, width: 40, height: 37)],
            display: screen, camera: camera)

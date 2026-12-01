@@ -39,6 +39,15 @@ import Testing
     }
 }
 
+@Test func originalTwoAgentSpotifyAndWavePositionsStayPixelAligned() {
+    // 0.9.3 and 0.10.0 place both providers and Spotify on the leading wing with the meter opposite.
+    let metrics = CompactNotchMetrics(height: 32, cameraWidth: 185, activeProviders: 2, hasPlayback: true)
+    #expect(metrics.leadingWidth == 84 && metrics.trailingWidth == 36 && metrics.width == 305)
+    #expect(metrics.placements.map(\.indicator) == [.agent(0), .agent(1), .player, .bars])
+    #expect(metrics.placements.map(\.start) == [12, 35, 56, 277])
+    #expect(metrics.placements.map(\.size) == [18, 18, 24, 16])
+}
+
 @Test @MainActor func compactPlaybackOnlyRunsAnimationsWhilePlaying() throws {
     _ = NSApplication.shared
     let rect = CGRect(x: 0, y: 0, width: 16, height: 16)
@@ -57,9 +66,9 @@ import Testing
     #expect(Set(bars.map { $0.bounds.height }).count > 1)
 }
 
-@Test @MainActor func miniatureWaveFitsAllFourAnimatedBarsInTenPoints() throws {
+@Test @MainActor func narrowMenuSlotFitsAllFourAnimatedBarsInEightPoints() throws {
     _ = NSApplication.shared
-    let rect = CGRect(x: 0, y: 0, width: 10, height: 10)
+    let rect = CGRect(x: 0, y: 0, width: 8, height: 8)
     let window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let spectrum = PlaybackBars.Spectrum(frame: rect)
     window.contentView = spectrum
@@ -71,7 +80,7 @@ import Testing
         let wave = try #require(bar.animation(forKey: "playback") as? CAKeyframeAnimation)
         let peaks = try #require(wave.values as? [NSNumber])
         let scale = bar.affineTransform().a
-        #expect(scale == 0.625 && rect.contains(bar.frame))
+        #expect(scale == 0.5 && rect.contains(bar.frame))
         #expect(peaks.allSatisfy { CGFloat(truncating: $0) * scale <= rect.height })
     }
     #expect(zip(bars, bars.dropFirst()).allSatisfy { $0.frame.maxX < $1.frame.minX })

@@ -3,37 +3,9 @@ import Foundation
 import Testing
 @testable import Turnbell
 
-@Test func compactAudioTabLeavesTheDesktopVisibleBesideTheWaveform() {
-    for overhang: CGFloat in [0, 6] {
-        let depth = 12 + overhang
-        let rect = CGRect(x: 0, y: 0, width: 185, height: 32 + depth)
-        var outline = NotchOutline(attached: true, expanded: false)
-        outline.tab = CGSize(width: 32, height: depth)
-        let path = outline.path(in: rect).cgPath
-        let inkY = rect.maxY - 6
-        #expect(path.contains(CGPoint(x: rect.midX, y: inkY)))
-        for side: CGFloat in [-1, 1] {
-            #expect(!path.contains(CGPoint(x: rect.midX + side * 17, y: inkY)))
-            #expect(!path.contains(CGPoint(x: rect.midX + side * 28, y: 32.5)))
-            #expect(path.contains(CGPoint(x: rect.midX + side * 28, y: 31.5)))
-        }
-    }
-}
-
-@Test func changingCompactSourcesResizesTheTabWithAStationaryWindow() {
-    let frame = CGSize(width: 185, height: 51)
-    let narrow = CGSize(width: 40, height: 19), wide = CGSize(width: 72, height: 19)
-    let transition = NotchResize(from: frame, velocity: .zero, target: frame, began: 0,
-                                 opening: true, playbackOnly: true, fromTab: narrow, targetTab: wide)
-    #expect(transition.sample(at: 0).tab == narrow)
-    let midway = transition.sample(at: 0.08)
-    #expect(midway.size == frame && midway.tab.width > narrow.width && midway.tab.width < wide.width)
-    #expect(!midway.finished && transition.sample(at: 0.2).tab == wide && transition.sample(at: 0.2).finished)
-}
-
 @Test func crowdedMenuUsesTheOriginalOpeningAndClosingTiming() {
     let originalCompact = CGSize(width: 279, height: 32), originalOpen = CGSize(width: 403, height: 195)
-    let crowdedCompact = CGSize(width: 185, height: 62), crowdedOpen = CGSize(width: 403, height: 225)
+    let crowdedCompact = CGSize(width: 185, height: 32), crowdedOpen = CGSize(width: 403, height: 225)
     for opening in [true, false] {
         let oldStart = opening ? originalCompact : originalOpen, oldEnd = opening ? originalOpen : originalCompact
         let start = opening ? crowdedCompact : crowdedOpen, end = opening ? crowdedOpen : crowdedCompact

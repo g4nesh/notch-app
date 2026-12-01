@@ -63,10 +63,6 @@ struct NotchLayout {
     let cameraWidth: CGFloat
     let attached: Bool
     let compact: CompactNotchMetrics
-    /// Visible width of a centered tab beneath a crowded menu bar.
-    let compactTabWidth: CGFloat?
-    /// Distance from the top edge to the row of agent/player controls.
-    let compactRowTop: CGFloat
     let compactRowHeight: CGFloat
 
     /// Expanded controls normally flank the camera. In a crowded menu bar the same row moves below it.
@@ -76,8 +72,7 @@ struct NotchLayout {
     var headerCameraWidth: CGFloat { headerTopInset > 0 ? 0 : cameraWidth }
 
     func isSoundPoint(_ point: CGPoint, in frame: CGRect) -> Bool {
-        let y = frame.maxY - point.y
-        return y >= compactRowTop && y < compactRowTop + compactRowHeight && compact.isSoundWing(point.x, in: frame)
+        frame.contains(point) && compact.isSoundWing(point.x, in: frame)
     }
 
     func openingOpacity(at presentedWidth: CGFloat) -> Double {
@@ -90,7 +85,7 @@ struct NotchLayout {
                     hasPlayback: Bool = false, hasPlayerMark: Bool = true, activeProviders: Int = 0, hoverPreview: Bool = false,
                     shelfCount: Int = 0, measuredBodyHeight: CGFloat? = nil,
                     wingSpace: CompactWingSpace = .unrestricted, menuBarHeight: CGFloat = 0,
-                    canUseCameraUnderside: Bool = false) {
+                    headerWingSpace: CompactWingSpace? = nil) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
@@ -98,25 +93,12 @@ struct NotchLayout {
         let hasIndicators = hasPlayback || activeProviders > 0
         let barHeight = max(housingHeight, menuBarHeight, NSStatusBar.system.thickness,
                             screen.frame.maxY - screen.visibleFrame.maxY)
-        let fitted = CompactNotchMetrics(height: camera?.height ?? 28, cameraWidth: cameraWidth,
-                                         activeProviders: activeProviders, hasPlayback: hasPlayback,
-                                         hasPlayerMark: hasPlayerMark, wingSpace: attached ? wingSpace : .unrestricted)
+        compact = CompactNotchMetrics(height: camera?.height ?? 28, cameraWidth: cameraWidth,
+                                      activeProviders: activeProviders, hasPlayback: hasPlayback,
+                                      hasPlayerMark: hasPlayerMark, wingSpace: attached ? wingSpace : .unrestricted)
+        compactRowHeight = camera?.height ?? (hasIndicators ? 28 : 13)
         let idle: Bool
         if case .idle = content { idle = true } else { idle = false }
-        if idle, attached, hasIndicators, fitted.placements.isEmpty {
-            let tab = CompactNotchMetrics.tab(belowCameraWidth: cameraWidth, activeProviders: activeProviders,
-                                              hasPlayback: hasPlayback, hasPlayerMark: hasPlayerMark)
-            compact = tab.metrics
-            compactTabWidth = tab.size.width
-            compactRowHeight = tab.size.height
-            // Only the corridor directly below the physical housing has been checked for menu items.
-            compactRowTop = canUseCameraUnderside && tab.size.width + 1 <= cameraWidth ? housingHeight : barHeight
-        } else {
-            compactTabWidth = nil
-            compactRowTop = 0
-            compactRowHeight = camera?.height ?? (hasIndicators ? 28 : 13)
-            compact = fitted
-        }
 
         let naturalWidth: CGFloat
         let headerInset: CGFloat
@@ -143,7 +125,8 @@ struct NotchLayout {
         let widthLimit = idle && attached ? screen.frame.width : (centeredWidth ?? desktop.width)
         let width = max(1, min(naturalWidth, widthLimit))
         let wing = max(0, (width - cameraWidth) / 2)
-        let availableWing = min(wingSpace.leading, wingSpace.trailing)
+        let headerSpace = headerWingSpace ?? wingSpace
+        let availableWing = min(headerSpace.leading, headerSpace.trailing)
         let standardHeaderHeight = max(29, housingHeight)
         // Existing header labels align with the inside of the body's side padding. If the
         // menu reaches those positions, move the full row below its hit targets.
@@ -162,7 +145,7 @@ struct NotchLayout {
         let height: CGFloat
         switch content {
         case .idle:
-            height = compactRowTop + compactRowHeight
+            height = compactRowHeight
             if attached { center += (compact.trailingWidth - compact.leadingWidth) / 2 }
         case .completion(let event):
             height = header + (event.summary?.isEmpty == false ? 62 : 43)
@@ -359,7 +342,6 @@ private final class NotchContainer: NSView {
     private let fill = CAGradientLayer()
     var attached = true
     var menuBand: NotchMenuBand?
-    var tabSize: CGSize = .zero
     var headerHeight = CGFloat(32)
     var compactCenterX: CGFloat?
 
@@ -378,11 +360,6 @@ private final class NotchContainer: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func containsInk(at point: CGPoint) -> Bool {
-        guard let window, let path = silhouette.path else { return false }
-        return path.contains(convert(window.convertPoint(fromScreen: point), from: nil))
-    }
-
     // A new provider can extend just the left edge. Keep the content at its final
     // screen coordinates while the window reveals it, clear of the physical camera.
     func alignCompactContent() {
@@ -396,7 +373,6 @@ private final class NotchContainer: NSView {
         let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
         let openness = travel * travel * (3 - 2 * travel)
         var shape = NotchOutline(attached: attached, expanded: false)
-        shape.tab = tabSize
         shape.animatableData = .init(6 + (NotchOutline.expandedEar - 6) * openness, 14 + 6 * openness)
         let path = shape.path(in: bounds).cgPath
         // AppKit backing layers use a bottom-left origin. SwiftUI's notch shape
@@ -431,10 +407,8 @@ struct NotchResize {
     var centerVelocity: CGFloat = 0
     var targetCenterX: CGFloat = 0
     var timingDistance: CGFloat?
-    var fromTab: CGSize = .zero
-    var targetTab: CGSize = .zero
 
-    func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, centerX: CGFloat, centerVelocity: CGFloat, tab: CGSize, finished: Bool) {
+    func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, centerX: CGFloat, centerVelocity: CGFloat, finished: Bool) {
         let elapsed = max(0, time - began)
         let width = abs(target.width - from.width), height = abs(target.height - from.height)
         let travel = min(1, (timingDistance ?? max(width, height)) / 220)
@@ -471,11 +445,8 @@ struct NotchResize {
         let x = axis(from.width, velocity.width, target.width, leads: opening && height > 0)
         let y = axis(from.height, velocity.height, target.height, leads: !opening && width > 0)
         let center = axis(fromCenterX, centerVelocity, targetCenterX, leads: opening && height > 0)
-        let tabWidth = axis(fromTab.width, 0, targetTab.width, leads: false)
-        let tabDepth = axis(fromTab.height, 0, targetTab.height, leads: false)
         return (CGSize(width: x.position, height: y.position), CGSize(width: x.speed, height: y.speed),
-                center.position, center.speed, CGSize(width: tabWidth.position, height: tabDepth.position),
-                x.done && y.done && center.done && tabWidth.done && tabDepth.done)
+                center.position, center.speed, x.done && y.done && center.done)
     }
 }
 
@@ -734,8 +705,8 @@ final class NotchPanelController: NSObject {
             unnotchedScreenTop: nil)
     }
 
-    private var wingSpace: CompactWingSpace {
-        menuMeasurement?.space ?? (readMenuBar == nil ? .unrestricted : .init(leading: 0, trailing: 0))
+    private var compactWingSpace: CompactWingSpace {
+        menuMeasurement?.compactSpace ?? (readMenuBar == nil ? .unrestricted : .init(leading: 0, trailing: 0))
     }
 
     private func invalidateMenuMeasurement() {
@@ -780,10 +751,6 @@ final class NotchPanelController: NSObject {
 
     private func containsPointer(_ point: CGPoint) -> Bool {
         if let band = menuBand {
-            if case .idle = content, let width = scene?.surface.layout.compactTabWidth, point.y < band.camera.minY {
-                guard abs(point.x - targetFrame.midX) <= width / 2 + 4,
-                      container?.containsInk(at: point) == true else { return false }
-            }
             if point.y >= band.bottom && point.y <= band.camera.maxY {
                 guard point.x >= band.camera.minX - band.space.leading,
                       point.x < band.camera.maxX + band.space.trailing else { return false }
@@ -885,20 +852,25 @@ final class NotchPanelController: NSObject {
             }
             sampleMenuBar()
         }
-        let space = wingSpace
+        let compactSpace = compactWingSpace
+        let headerSpace = menuMeasurement?.space ?? compactSpace
         let barHeight = menuMeasurement?.barHeight ?? 0
-        menuBand = chosen.cameraHousing.map { camera in
-            let bottom = min(chosen.visibleFrame.maxY, chosen.frame.maxY - max(camera.height, barHeight, NSStatusBar.system.thickness))
-            return NotchMenuBand(camera: camera, bottom: bottom, space: space)
-        }
         let layout = NotchLayout(screen: chosen, content: content, page: page, active: activities.count,
                                  recent: history.count, hasPlayback: playbackActive,
                                  hasPlayerMark: compactPlayback?.player != nil || compactPlayback?.app != nil,
                                  activeProviders: activeProviders.count,
                                  hoverPreview: !fullHeight,
                                  shelfCount: page == .shelf ? FileShelf.shared.items.count : 0,
-                                 measuredBodyHeight: measuredHeights[page], wingSpace: space, menuBarHeight: barHeight,
-                                 canUseCameraUnderside: menuMeasurement?.canUseCameraUnderside == true)
+                                 measuredBodyHeight: measuredHeights[page], wingSpace: compactSpace, menuBarHeight: barHeight,
+                                 headerWingSpace: headerSpace)
+        menuBand = chosen.cameraHousing.map { camera in
+            // Keep the visible marks in the hover region throughout a resize. Outside
+            // verified title clearance, expose only the width actually used by the marks.
+            let space = CompactWingSpace(leading: max(headerSpace.leading, layout.compact.leadingWidth),
+                                         trailing: max(headerSpace.trailing, layout.compact.trailingWidth))
+            let bottom = min(chosen.visibleFrame.maxY, chosen.frame.maxY - max(camera.height, barHeight, NSStatusBar.system.thickness))
+            return NotchMenuBand(camera: camera, bottom: bottom, space: space)
+        }
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, activeProviders: activeProviders, history: history, select: { [weak self] in self?.select($0) },
             toggleHeight: { [weak self] in self?.toggleHeight() }, dismiss: onDismiss,
@@ -946,19 +918,12 @@ final class NotchPanelController: NSObject {
             container?.compactCenterX = nil
         }
 
-        let previousTab = container?.tabSize ?? .zero
-        // Keep the outgoing width as its depth returns to zero so the tab folds
-        // into the housing. A visible-to-visible change interpolates both axes.
-        let nextTab = layout.compactTabWidth.map {
-            CGSize(width: $0, height: layout.frame.height - (chosen.cameraHousing?.height ?? 0))
-        } ?? CGSize(width: resize?.targetTab.width ?? previousTab.width, height: 0)
         if !animated {
             cancelResize()
             targetFrame = layout.frame
-            container?.tabSize = nextTab
             panel.setFrame(layout.frame, display: true)
             returnKeyboardIfCollapsed()
-        } else if targetFrame != layout.frame || (resize?.targetTab ?? previousTab) != nextTab {
+        } else if targetFrame != layout.frame {
             let now = CACurrentMediaTime()
             let current = resize?.sample(at: now)
             let size = current?.size ?? panel.frame.size
@@ -966,13 +931,10 @@ final class NotchPanelController: NSObject {
             let opening = layout.frame.height > size.height ||
                 (layout.frame.height == size.height && layout.frame.width > size.width)
             let wingResize = compactChanged && !content.expanded && !content.isReminder && abs(size.height - layout.frame.height) <= 16
-            var startTab = current?.tab ?? previousTab
-            if startTab.height == 0 { startTab.width = nextTab.width }
             resize = NotchResize(from: size, velocity: current?.velocity ?? .zero, target: layout.frame.size,
                                  began: now, opening: opening, playbackOnly: wingResize,
                                  fromCenterX: current?.centerX ?? panel.frame.midX,
-                                 centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX,
-                                 fromTab: startTab, targetTab: nextTab)
+                                 centerVelocity: current?.centerVelocity ?? 0, targetCenterX: layout.frame.midX)
             if current == nil, let previousLayout {
                 let a = previousLayout.uncrowdedSize, b = layout.uncrowdedSize
                 resize?.timingDistance = max(abs(b.width - a.width), abs(b.height - a.height))
@@ -1011,7 +973,6 @@ final class NotchPanelController: NSObject {
     @objc private func advanceFrame() {
         guard let resize else { return }
         let tick = resize.sample(at: CACurrentMediaTime())
-        container?.tabSize = tick.tab
         if tick.finished {
             panel.setFrame(targetFrame, display: true)
             cancelResize()

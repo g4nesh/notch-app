@@ -7,7 +7,13 @@ struct MenuBarOccupancy: Equatable, Sendable {
     struct Measurement: Equatable, Sendable {
         let space: CompactWingSpace
         let barHeight: CGFloat
-        var canUseCameraUnderside = false
+        let compactSpace: CompactWingSpace
+
+        init(space: CompactWingSpace, barHeight: CGFloat, compactSpace: CompactWingSpace? = nil) {
+            self.space = space
+            self.barHeight = barHeight
+            self.compactSpace = compactSpace ?? space
+        }
     }
 
     struct Window {
@@ -65,7 +71,10 @@ struct MenuBarOccupancy: Equatable, Sendable {
 
     private static let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
     private static let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+    private static let cursorLevel = Int(CGWindowLevelForKey(.cursorWindow))
     private static let gutter: CGFloat = 6
+    // Enough for two agent marks, a player logo and their padding on the wider wing.
+    static let compactAllowance: CGFloat = 96
 
     func measure(windows: [Window], menuItems: [CGRect]?) -> Measurement {
         // The menu backdrop spans the display. Use it for height only. Status windows bound
@@ -76,63 +85,82 @@ struct MenuBarOccupancy: Equatable, Sendable {
                 frame.height <= max(96, minimumHeight * 2)
         }
         var height = minimumHeight
-        var status: [CGRect] = []
+        var hasStatusItems = false
         var hasNativeBar = false
         var obstacles: [CGRect] = []
+        var menuWindows: [CGRect] = []
         let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
+        let compactBand = CGRect(x: displayBounds.minX, y: displayBounds.minY,
+                                 width: displayBounds.width, height: cameraBounds.maxY - displayBounds.minY)
         for window in windows {
-            // The notch's own panel sits one level above the status row. Keep its real status item.
+            // The system cursor can appear in the window list. Neither it nor our panel
+            // should displace a wing as the pointer approaches a control.
+            guard window.level < Self.cursorLevel else { continue }
             if window.level == Self.statusLevel + 1, window.ownerPID == ownPID { continue }
+
             let frame = window.frame
-            let isBackdrop = window.isWindowServer && window.level == Self.menuLevel && meetsBar(frame) &&
-                frame.minX <= displayBounds.minX + 2 &&
-                frame.maxX >= displayBounds.maxX - 2
+            guard !frame.isEmpty, frame.intersects(displayBounds) else { continue }
+            let inBar = meetsBar(frame)
+            let spansBar = inBar && frame.minX <= displayBounds.minX + 2 && frame.maxX >= displayBounds.maxX - 2
+            let isBackdrop = window.isWindowServer && window.level == Self.menuLevel && spansBar
+            let isItem = window.level == Self.statusLevel && inBar && frame.width < displayBounds.width / 2
             if isBackdrop {
                 hasNativeBar = true
             } else {
-                obstacles.append(frame)
+                if menuBarUnavailable { obstacles.append(frame) }
+                // Chrome and other apps can paint a display-wide strip at the status-panel
+                // level. It describes the row's backing, not the location of an individual icon.
+                let isRowBacking = spansBar && window.level <= Self.statusLevel + 1
+                if !isRowBacking { menuWindows.append(frame) }
             }
-            let isItem = window.level == Self.statusLevel && meetsBar(frame) && frame.width < displayBounds.width / 2
-            if isItem { status.append(frame) }
+            if isItem { hasStatusItems = true }
             if isBackdrop || isItem { height = max(height, frame.maxY - displayBounds.minY) }
         }
 
-        // Hard-hidden menus are unavailable even when the pointer reaches the top. Require
-        // both AppKit's explicit state and the disappearance of the native menu backdrop.
-        // Autohiding, a missing AX grant, and an unreadable title list never imply free space.
         let hidden = menuBarUnavailable && !hasNativeBar
         let titles = menuItems?.filter(meetsBar) ?? []
-        // Native titles normally stay outside the cutout. Check its full horizontal span
-        // against the actual hit targets before moving the centered tab up into this strip.
-        let stripBottom = max(cameraBounds.maxY + 1, displayBounds.minY + height)
-        let undersideClear = (hasNativeBar || hidden) && !(obstacles + (menuItems ?? [])).contains { frame in
-            !frame.isEmpty && frame.maxX > cameraBounds.minX && frame.minX < cameraBounds.maxX &&
-                frame.maxY > cameraBounds.maxY && frame.minY < stripBottom
+        let left = cameraBounds.minX - displayBounds.minX
+        let right = displayBounds.maxX - cameraBounds.maxX
+        func clearance(_ occupied: [CGRect], leading: CGFloat, trailing: CGFloat) -> CompactWingSpace {
+            var leading = leading
+            var trailing = trailing
+            for frame in occupied {
+                if frame.minX < cameraBounds.minX {
+                    leading = min(leading, max(0, cameraBounds.minX - frame.maxX - Self.gutter))
+                }
+                if frame.maxX > cameraBounds.maxX {
+                    trailing = min(trailing, max(0, frame.minX - cameraBounds.maxX - Self.gutter))
+                }
+            }
+            return CompactWingSpace(leading: leading, trailing: trailing)
         }
-        guard hidden || !titles.isEmpty else {
-            return Measurement(space: CompactWingSpace(leading: 0, trailing: 0), barHeight: height,
-                               canUseCameraUnderside: undersideClear)
+
+        // Compact indicators use a bounded allowance beside the cutout when app title
+        // geometry is unavailable. Actual status targets still limit each side separately.
+        let limit = hidden || !titles.isEmpty ? CGFloat.infinity : Self.compactAllowance
+        func intersecting(_ band: CGRect) -> [CGRect] {
+            menuWindows.filter {
+                let overlap = $0.intersection(band)
+                return overlap.width > 0 && overlap.height > 0
+            }
         }
-        var leading = cameraBounds.minX - displayBounds.minX
-        var trailing = hidden || !status.isEmpty ? displayBounds.maxX - cameraBounds.maxX : 0
-        // Even in a presentation, other apps can put controls or windows beside the camera.
+        let compact = clearance(titles + intersecting(compactBand), leading: min(left, limit), trailing: min(right, limit))
+
+        // Expanded controls need positive title clearance. Hard-hidden presentation mode
+        // is distinct from autohide, where moving the pointer can immediately reveal menus.
+        var expanded = CompactWingSpace(leading: 0, trailing: 0)
         let band = CGRect(x: displayBounds.minX, y: displayBounds.minY, width: displayBounds.width, height: height)
-        let occupied = hidden ? obstacles.filter { $0.intersects(band) } : titles + status
-        for frame in occupied {
-            if frame.minX < cameraBounds.minX {
-                leading = min(leading, max(0, cameraBounds.minX - frame.maxX - Self.gutter))
-            }
-            if frame.maxX > cameraBounds.maxX {
-                trailing = min(trailing, max(0, frame.minX - cameraBounds.maxX - Self.gutter))
-            }
+        if hidden {
+            expanded = clearance(obstacles.filter { $0.intersects(band) }, leading: left, trailing: right)
+        } else if !titles.isEmpty {
+            expanded = clearance(titles + intersecting(band), leading: left, trailing: hasStatusItems ? right : 0)
         }
-        return Measurement(space: CompactWingSpace(leading: leading, trailing: trailing), barHeight: height,
-                           canUseCameraUnderside: undersideClear)
+        return Measurement(space: expanded, barHeight: height, compactSpace: compact)
     }
 
     private func menuItemFrames() -> [CGRect]? {
-        // Read only position and size, only for existing Accessibility grants. One slow or
-        // unresponsive app falls back to the lower row. Child AX elements have independent timeouts.
+        // Read only position and size for existing Accessibility grants. Don't block the
+        // panel on one slow app. Child AX elements have independent timeouts.
         guard let menuOwnerPID, AXIsProcessTrusted() else { return nil }
         let deadline = DispatchTime.now() + .milliseconds(150)
         let timeout: Float = 0.04

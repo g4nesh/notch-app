@@ -8,7 +8,6 @@ struct NotchOutline: Shape {
     let attached: Bool
     var ear: CGFloat
     var bottom: CGFloat
-    var tab: CGSize = .zero
 
     init(attached: Bool, expanded: Bool) {
         self.attached = attached
@@ -27,31 +26,13 @@ struct NotchOutline: Shape {
             return RoundedRectangle(cornerRadius: bottom, style: .continuous).path(in: r)
         }
         let left = r.minX + ear, right = r.maxX - ear
-        let depth = min(tab.height, max(0, r.height - ear - bottom))
-        let baseline = r.maxY - depth
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
         p.addQuadCurve(to: CGPoint(x: left, y: r.minY + ear), control: CGPoint(x: left, y: r.minY))
-        p.addLine(to: CGPoint(x: left, y: baseline - bottom))
-        p.addQuadCurve(to: CGPoint(x: left + bottom, y: baseline), control: CGPoint(x: left, y: baseline))
-        if depth > 0, tab.width > 0 {
-            // Only the ink-sized tab extends beyond the housing. The two short
-            // curves join it to the housing's original lower edge without a seam.
-            let width = min(tab.width, max(0, right - left - 2 * bottom))
-            let tabLeft = r.midX - width / 2, tabRight = r.midX + width / 2
-            let join = min(4, depth / 3, max(0, tabLeft - left - bottom))
-            let radius = min(7, width / 2, depth - join)
-            p.addLine(to: CGPoint(x: tabLeft - join, y: baseline))
-            p.addQuadCurve(to: CGPoint(x: tabLeft, y: baseline + join), control: CGPoint(x: tabLeft, y: baseline))
-            p.addLine(to: CGPoint(x: tabLeft, y: r.maxY - radius))
-            p.addQuadCurve(to: CGPoint(x: tabLeft + radius, y: r.maxY), control: CGPoint(x: tabLeft, y: r.maxY))
-            p.addLine(to: CGPoint(x: tabRight - radius, y: r.maxY))
-            p.addQuadCurve(to: CGPoint(x: tabRight, y: r.maxY - radius), control: CGPoint(x: tabRight, y: r.maxY))
-            p.addLine(to: CGPoint(x: tabRight, y: baseline + join))
-            p.addQuadCurve(to: CGPoint(x: tabRight + join, y: baseline), control: CGPoint(x: tabRight, y: baseline))
-        }
-        p.addLine(to: CGPoint(x: right - bottom, y: baseline))
-        p.addQuadCurve(to: CGPoint(x: right, y: baseline - bottom), control: CGPoint(x: right, y: baseline))
+        p.addLine(to: CGPoint(x: left, y: r.maxY - bottom))
+        p.addQuadCurve(to: CGPoint(x: left + bottom, y: r.maxY), control: CGPoint(x: left, y: r.maxY))
+        p.addLine(to: CGPoint(x: right - bottom, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: right, y: r.maxY - bottom), control: CGPoint(x: right, y: r.maxY))
         p.addLine(to: CGPoint(x: right, y: r.minY + ear))
         p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: right, y: r.minY))
         p.closeSubpath()

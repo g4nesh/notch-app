@@ -10,53 +10,52 @@ struct CrowdedNotchLayoutTests {
         var cameraHousing: CGRect? = CGRect(x: 663, y: 950, width: 185, height: 32)
     }
 
-    @Test func slackBesideCameraMovesPlaybackToTheOpenWing() throws {
+    @Test func slackBesideCameraKeepsPlayerAndAgentLeftAndFourBarsRight() throws {
         let screen = Screen()
         let camera = try #require(screen.cameraHousing)
         let slack = CGRect(x: 869, y: 946, width: 32, height: 36)
         let space = CompactWingSpace(leading: 100, trailing: slack.minX - camera.maxX - 6)
         let layout = NotchLayout(screen: screen, content: .idle, page: .activity, active: 1, recent: 0,
                                  hasPlayback: true, activeProviders: 1, wingSpace: space, menuBarHeight: 36)
-        #expect(layout.attached)
-        #expect(layout.frame.maxY == screen.frame.maxY)
-        #expect(layout.frame.maxX <= slack.minX - 6)
-        #expect(layout.compact.trailingWidth == 0)
+        #expect(layout.frame.maxY == camera.maxY && layout.frame.height == camera.height)
+        #expect(layout.frame.maxX <= slack.minX - 6 && layout.compact.trailingWidth == 15)
         #expect(layout.compact.placements.map(\.indicator) == [.agent(0), .player, .bars])
+        #expect(layout.compact.placements.map(\.size) == [18, 24, 8])
         for mark in layout.compact.placements {
-            #expect(layout.frame.minX + mark.start + mark.size <= camera.minX)
-            let center = layout.frame.minX + mark.start + mark.size / 2
-            #expect(layout.compact.isSoundWing(center, in: layout.frame) == mark.indicator.opensSound)
+            let start = layout.frame.minX + mark.start
+            if mark.indicator == .bars { #expect(start >= camera.maxX) }
+            else { #expect(start + mark.size <= camera.minX) }
+            #expect(layout.isSoundPoint(.init(x: start + mark.size / 2, y: camera.midY), in: layout.frame)
+                    == mark.indicator.opensSound)
         }
     }
 
-    @Test func constrainedWingsKeepProviderAndPlayerIdentitiesAndClickTargets() throws {
+    @Test func compactWingsStayInTheMenuRowAcrossBothSidesAndEveryContentCombination() throws {
         let screen = Screen()
         let camera = try #require(screen.cameraHousing)
-        for left: CGFloat in [0, 15, 30, 45, 70, 100] {
-            for right: CGFloat in [0, 15, 30, 45, 70, 100] {
+        for left: CGFloat in [0, 12, 15, 23, 30, 45, 70, 100] {
+            for right: CGFloat in [0, 12, 15, 23, 30, 45, 70, 100] {
                 for count in 0...2 {
                     for playing in [false, true] where playing || count > 0 {
                         let layout = NotchLayout(screen: screen, content: .idle, page: .activity,
                                                  active: count, recent: 0, hasPlayback: playing, activeProviders: count,
-                                                 wingSpace: .init(leading: left, trailing: right), menuBarHeight: 36)
+                                                 wingSpace: .init(leading: left, trailing: right), menuBarHeight: 38)
                         let marks = layout.compact.placements
-                        let identities = Set(marks.map(\.indicator))
-                        for i in 0..<count { #expect(identities.contains(.agent(i))) }
-                        #expect(identities.contains(.player) == playing)
-                        #expect(layout.attached && layout.frame.maxY == screen.frame.maxY && layout.cameraWidth == camera.width)
+                        #expect(layout.attached && layout.frame.height == camera.height && layout.frame.maxY == camera.maxY)
                         #expect(layout.frame.minX >= camera.minX - left && layout.frame.maxX <= camera.maxX + right)
-                        if layout.compactRowTop > 0 {
-                            #expect(layout.compactRowTop >= 36 && identities.contains(.bars) == playing)
-                            #expect(abs(layout.frame.midX - camera.midX) <= 0.5)
+                        #expect(Set(marks.map(\.indicator)).count == marks.count)
+                        if left < 15 && right < 15 { #expect(layout.frame == camera && marks.isEmpty) }
+                        if left >= 100 && right >= 15 {
+                            #expect(marks.count == count + (playing ? 2 : 0))
+                            #expect(marks.filter { $0.indicator != .bars }.allSatisfy { $0.start + $0.size <= layout.compact.leadingWidth })
                         }
                         for mark in marks {
                             let x = layout.frame.minX + mark.start
-                            let point = CGPoint(x: x + mark.size / 2,
-                                                y: layout.frame.maxY - layout.compactRowTop - layout.compactRowHeight / 2)
+                            #expect(x + mark.size <= camera.minX || x >= camera.maxX)
                             #expect(mark.hit.lowerBound <= mark.start && mark.start + mark.size <= mark.hit.upperBound)
+                            let point = CGPoint(x: x + mark.size / 2, y: camera.midY)
                             #expect(layout.isSoundPoint(point, in: layout.frame) == mark.indicator.opensSound)
-                            if layout.compactRowTop == 0 { #expect(x + mark.size <= camera.minX || x >= camera.maxX) }
-                            else { #expect(!layout.isSoundPoint(CGPoint(x: point.x, y: camera.midY), in: layout.frame)) }
+                            #expect(!layout.isSoundPoint(.init(x: point.x, y: camera.minY - 2), in: layout.frame))
                         }
                     }
                 }
@@ -93,59 +92,32 @@ struct CrowdedNotchLayoutTests {
         #expect(quiet.frame == camera)
     }
 
-    @Test func closedWingsExtendTheCameraOnlyEnoughForACompleteIndicatorRow() throws {
+    @Test func blockedWingsRestoreTheBareCameraAndKeepHistoricalMotionTiming() throws {
         let screen = Screen()
         let camera = try #require(screen.cameraHousing)
-        let row = NotchLayout(screen: screen, content: .idle, page: .activity, active: 2, recent: 0,
-                              hasPlayback: true, activeProviders: 2, wingSpace: .init(leading: 0, trailing: 15),
-                              menuBarHeight: 40)
-        #expect(row.frame.maxY == camera.maxY && row.frame.minX == camera.minX && row.frame.maxX == camera.maxX)
-        #expect(row.compactRowTop == 40 && row.compactRowHeight == 19)
-        #expect(row.compactTabWidth == 72)
-        #expect(row.frame.height == row.compactRowTop + row.compactRowHeight)
-        #expect(Set(row.compact.placements.map(\.indicator)) == [.agent(0), .agent(1), .player, .bars])
-        #expect(row.compact.placements.map(\.size) == [13, 13, 15, 10])
-        let bounds = CGRect(origin: .zero, size: row.frame.size)
-        let path = NotchOutline(attached: true, expanded: false).path(in: bounds).cgPath
-        for glyph in row.compact.placements {
-            for x in [glyph.start, glyph.start + glyph.size] {
-                for y in [-glyph.size / 2, glyph.size / 2] {
-                    #expect(path.contains(CGPoint(x: x, y: row.compactRowTop + row.compactRowHeight / 2 + y)))
-                }
-            }
-        }
-    }
-
-    @Test func anonymousPlaybackUsesASingleWaveAndTheOriginalMotionReference() throws {
-        let screen = Screen()
-        let camera = try #require(screen.cameraHousing)
-        func layout(_ space: CompactWingSpace, identified: Bool, agents: Int = 0) -> NotchLayout {
+        func idle(_ space: CompactWingSpace, identified: Bool, agents: Int = 0) -> NotchLayout {
             NotchLayout(screen: screen, content: .idle, page: .sound, active: agents, recent: 0,
                         hasPlayback: true, hasPlayerMark: identified, activeProviders: agents,
-                        wingSpace: space, menuBarHeight: 40)
+                        wingSpace: space, menuBarHeight: 38)
         }
+        let normal = idle(.unrestricted, identified: true)
         let blocked = CompactWingSpace(leading: 0, trailing: 0)
-        let normal = layout(.unrestricted, identified: true)
-        let inline = layout(.unrestricted, identified: false)
-        #expect(inline.compactTabWidth == nil && inline.frame.height == camera.height)
+        for identified in [false, true] {
+            let quiet = idle(blocked, identified: identified)
+            #expect(quiet.frame == camera && quiet.compact.placements.isEmpty)
+            #expect(quiet.uncrowdedSize == normal.frame.size)
+        }
+        let inline = idle(.unrestricted, identified: false)
         #expect(inline.compact.placements.map(\.indicator) == [.bars])
+        #expect(inline.compact.placements[0].start >= camera.width)
         #expect(inline.frame.width < normal.frame.width && inline.uncrowdedSize == normal.frame.size)
-        let tab = layout(blocked, identified: false)
-        let bar = try #require(tab.compact.placements.first)
-        #expect(tab.compact.placements.count == 1 && bar.indicator == .bars && bar.size == 10)
-        #expect(tab.compactTabWidth == 32 && tab.compactRowHeight == 12 && tab.frame.width == camera.width)
-        #expect(tab.uncrowdedSize == normal.frame.size)
-        let y = tab.frame.minY + tab.compactRowHeight / 2
-        #expect(tab.isSoundPoint(CGPoint(x: camera.midX, y: y), in: tab.frame))
-        #expect(!tab.isSoundPoint(CGPoint(x: camera.midX + 17, y: y), in: tab.frame))
-        #expect(!tab.isSoundPoint(CGPoint(x: camera.midX, y: camera.midY), in: tab.frame))
-        let identified = layout(blocked, identified: true)
-        #expect(identified.compactTabWidth == 40 && identified.compactRowHeight == 19)
-        #expect(identified.compact.placements.map(\.indicator) == [.player, .bars])
-        // Enough space for only the agent or the waveform. The tab keeps both visible.
-        let mixed = layout(.init(leading: 38, trailing: 0), identified: false, agents: 1)
-        #expect(mixed.compact.placements.map(\.indicator) == [.agent(0), .bars])
-        #expect(mixed.compactTabWidth == 38 && mixed.compactRowHeight == 18)
+
+        let twoTurns = idle(.init(leading: 100, trailing: 0), identified: true, agents: 2)
+        #expect(twoTurns.compact.placements.map(\.indicator) == [.agent(0), .agent(1), .player])
+        // A single left badge and the narrow right meter can still represent both kinds of activity.
+        let limited = idle(.init(leading: 30, trailing: 15), identified: true, agents: 2)
+        #expect(limited.compact.placements.map(\.indicator) == [.agent(0), .bars])
+        #expect(limited.compact.trailingWidth == 15)
 
         var external = screen
         external.cameraHousing = nil
@@ -153,35 +125,23 @@ struct CrowdedNotchLayoutTests {
                                           hasPlayback: true, hasPlayerMark: false)
         let externalPrevious = NotchLayout(screen: external, content: .idle, page: .sound, active: 0, recent: 0,
                                            hasPlayback: true, hasPlayerMark: true)
-        #expect(externalGeneric.compactTabWidth == nil && externalGeneric.compact.placements.map(\.indicator) == [.bars])
+        #expect(externalGeneric.compact.placements.map(\.indicator) == [.bars])
         #expect(externalGeneric.uncrowdedSize == externalPrevious.frame.size)
     }
 
-    @Test func onlyAConfirmedClearCameraUndersideRaisesTheCompactWaveform() throws {
+    @Test func onlyExpandedControlsUseTheVerifiedHeaderSpace() {
         let screen = Screen()
-        let camera = try #require(screen.cameraHousing)
-        let space = CompactWingSpace(leading: 0, trailing: 0)
-        func layout(_ content: NotchContent, clear: Bool, display: Screen? = nil) -> NotchLayout {
-            NotchLayout(screen: display ?? screen, content: content, page: .sound, active: 0, recent: 0,
-                        hasPlayback: true, hasPlayerMark: false, wingSpace: space,
-                        menuBarHeight: 38, canUseCameraUnderside: clear)
+        let measured = CompactWingSpace(leading: 100, trailing: 100)
+        let verified = CompactWingSpace(leading: 0, trailing: 100)
+        func layout(_ content: NotchContent) -> NotchLayout {
+            NotchLayout(screen: screen, content: content, page: .activity, active: 1, recent: 0,
+                        hasPlayback: true, activeProviders: 1, wingSpace: measured, menuBarHeight: 38,
+                        headerWingSpace: verified)
         }
-        let safe = layout(.idle, clear: true)
-        let blocked = layout(.idle, clear: false)
-        let unknown = NotchLayout(screen: screen, content: .idle, page: .sound, active: 0, recent: 0,
-                                  hasPlayback: true, hasPlayerMark: false, wingSpace: space, menuBarHeight: 38)
-        #expect(safe.compactRowTop == camera.height && safe.frame.minY == camera.minY - 12)
-        #expect(blocked.compactRowTop == 38 && unknown.frame == blocked.frame)
-        #expect(safe.compactTabWidth == blocked.compactTabWidth && safe.uncrowdedSize == blocked.uncrowdedSize)
-        #expect(safe.frame.maxY == blocked.frame.maxY)
-        #expect(layout(.activity, clear: true).frame == layout(.activity, clear: false).frame)
-        let nearUnderside = CGPoint(x: camera.midX, y: camera.minY - 1)
-        #expect(safe.isSoundPoint(nearUnderside, in: safe.frame))
-        #expect(!blocked.isSoundPoint(nearUnderside, in: blocked.frame))
-
-        var narrow = screen
-        narrow.cameraHousing = CGRect(x: camera.midX - 15, y: camera.minY, width: 30, height: camera.height)
-        #expect(layout(.idle, clear: true, display: narrow).compactRowTop == 38)
+        let compact = layout(.idle)
+        #expect(compact.compact.placements.map(\.indicator) == [.agent(0), .player, .bars])
+        #expect(compact.frame.height == 32)
+        #expect(layout(.activity).headerTopInset == 38)
     }
 
     @Test func externalScreenHandlesEitherDockEdgeAndAutoHiddenMenus() {

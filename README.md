@@ -18,7 +18,7 @@ To build from source with Swift 6 or later, run `./scripts/build-app.sh` from th
 
 Hover over the camera or click the menu-bar icon to open the panel. Move the pointer away to close it. On a display without a camera cutout, hover over the handle at the top center. Right-click the menu-bar icon for **Settings & diagnostics**, **Open at Login**, and reminder controls. In **Settings & diagnostics → Appearance**, choose an accent preset or a custom color, toggle playback animation independently, or use **Reset** to restore the defaults.
 
-The notch unfolds from the camera and closes back into it. Indicators use the space beside the camera when it is available. If the menu is crowded or macOS keeps its positions private, the indicators run along the notch’s lower edge. Menu buttons such as Slack remain clickable throughout the animation. On external displays the floating panel stays clear of the menu bar and Dock.
+The notch unfolds from the camera and closes back into it. While sessions run or music plays, the compact notch stays one row tall. Codex, Claude, and the playing app sit to the left of the camera, with animated playback bars on the right. As menu items move closer, the indicators fit into the available space. Hover over the camera for the full Activity and Sound views. Menu buttons such as Slack remain clickable throughout the animation. On external displays the floating panel stays clear of the menu bar and Dock.
 
 | Tab | What you can do |
 | --- | --- |

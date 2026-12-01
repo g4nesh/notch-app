@@ -87,7 +87,6 @@ struct NotchSurface: View {
                 }
             }
             .frame(width: layout.frame.width, height: wingHeight)
-            .padding(.top, layout.compactRowTop)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -116,7 +115,6 @@ struct NotchSurface: View {
                     }
                 }
                 .frame(width: layout.frame.width, height: wingHeight, alignment: .leading)
-                .padding(.top, layout.compactRowTop)
                 .buttonStyle(.plain)
             }
         }

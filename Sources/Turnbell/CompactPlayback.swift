@@ -51,46 +51,11 @@ struct CompactNotchMetrics {
         let indicators = Self.indicators(activeProviders: activeProviders, hasPlayback: hasPlayback,
                                          hasPlayerMark: hasPlayerMark)
         let attached = cameraWidth > 0
-        let fit = Self.fit(indicators, height: height, attached: attached, space: wingSpace)
-        let leading = fit?.leading ?? Wing.empty
-        let trailing = fit?.trailing ?? Wing.empty
+        let (leading, trailing) = Self.fit(indicators, height: height, attached: attached, space: wingSpace)
         leadingWidth = leading.width
         trailingWidth = trailing.width
         width = leading.width + cameraWidth + trailing.width
         placements = leading.placements(at: 0) + trailing.placements(at: leading.width + cameraWidth)
-    }
-
-    /// Size the visible tab around the marks. The parent window stays at least as wide as the camera.
-    static func tab(belowCameraWidth cameraWidth: CGFloat, activeProviders: Int, hasPlayback: Bool,
-                    hasPlayerMark: Bool) -> (metrics: Self, size: CGSize) {
-        let marks = indicators(activeProviders: activeProviders, hasPlayback: hasPlayback, hasPlayerMark: hasPlayerMark)
-        let sizes: [CGFloat] = marks.map { mark in
-            switch mark {
-            case .agent: return 13
-            case .player: return 15
-            case .bars: return 10
-            }
-        }
-        let gap: CGFloat = 3
-        let contentWidth = sizes.reduce(0, +) + gap * CGFloat(max(0, marks.count - 1))
-        let waveOnly = marks == [.bars]
-        let tabWidth = waveOnly ? 32 : contentWidth + 12
-        let tabHeight: CGFloat = waveOnly ? 12 : (marks.contains(.player) ? 19 : 18)
-        var x = (tabWidth - contentWidth) / 2
-        let glyphs = zip(marks, sizes).map { mark, size in
-            let glyph = Wing.Glyph(indicator: mark, size: size, start: x)
-            x += size + gap
-            return glyph
-        }
-        let row = Wing(glyphs: glyphs, width: tabWidth)
-        return (Self(centering: row, belowCameraWidth: cameraWidth), CGSize(width: tabWidth, height: tabHeight))
-    }
-
-    private init(centering row: Wing, belowCameraWidth cameraWidth: CGFloat) {
-        width = max(cameraWidth, row.width)
-        leadingWidth = (width - cameraWidth) / 2
-        trailingWidth = leadingWidth
-        placements = row.placements(at: (width - row.width) / 2)
     }
 
     func isSoundWing(_ x: CGFloat, in frame: CGRect) -> Bool {
@@ -101,47 +66,51 @@ struct CompactNotchMetrics {
     private typealias Wings = (leading: Wing, trailing: Wing)
 
     private static func fit(_ indicators: [CompactIndicator], height: CGFloat, attached: Bool,
-                            space: CompactWingSpace) -> Wings? {
-        // At most four glyphs. Preserve their usual sides where possible and never split a glyph.
-        // The animated bars can yield their spot to an agent or the actual player logo.
-        let groups = indicators.contains(.player) ? [indicators, indicators.filter { $0 != .bars }] : [indicators]
-        for group in groups {
-            var best: Wings?
-            var bestCost = Int.max
-            for flips in 0..<(1 << group.count) {
-                var left: [CompactIndicator] = [], right: [CompactIndicator] = []
-                var cost = 0
-                for (i, indicator) in group.enumerated() {
-                    let moved = flips & (1 << i) != 0
-                    if moved {
-                        switch indicator {
-                        case .agent: cost += 8
-                        case .player: cost += 6
-                        case .bars: cost += 4
-                        }
-                    }
-                    let prefersLeading = indicator != .bars
-                    let useLeading = moved ? !prefersLeading : prefersLeading
-                    if useLeading { left.append(indicator) } else { right.append(indicator) }
-                }
-                guard cost < bestCost else { continue }
-                for small in [false, true] {
-                    let score = cost + (small ? 1 : 0)
-                    guard score < bestCost,
-                          let leading = Wing(left, leading: true, height: height, attached: attached,
-                                             small: small, limit: space.leading),
-                          let trailing = Wing(right, leading: false, height: height, attached: attached,
-                                              small: small, limit: space.trailing) else { continue }
-                    if score == 0 { return (leading, trailing) }
-                    best = (leading, trailing)
-                    bestCost = score
-                    break
-                }
+                            space: CompactWingSpace) -> Wings {
+        func wing(_ marks: [CompactIndicator], leading: Bool) -> Wing? {
+            let limit = leading ? space.leading : space.trailing
+            for density in Density.allCases {
+                if let wing = Wing(marks, leading: leading, height: height, attached: attached,
+                                   density: density, limit: limit) { return wing }
             }
-            if let best { return best }
+            return nil
         }
-        return nil
+
+        // The original arrangement always wins. Each wing compresses independently.
+        if let left = wing(indicators.filter { $0 != .bars }, leading: true),
+           let right = wing(indicators.filter { $0 == .bars }, leading: false) { return (left, right) }
+        if space.leading < 15 && space.trailing < 15 { return (.empty, .empty) }
+
+        // At most four marks. Consider the subsets that actually fit each side. Show activity and
+        // playback where possible, then preserve the most original positions and identifiable logos.
+        var groups: [[CompactIndicator]] = [[]]
+        for indicator in indicators { groups += groups.map { $0 + [indicator] } }
+        typealias Option = (marks: Set<CompactIndicator>, wing: Wing)
+        var leading: [Option] = [], trailing: [Option] = []
+        for group in groups {
+            let marks = Set(group)
+            if let left = wing(group, leading: true) { leading.append((marks, left)) }
+            if let right = wing(group, leading: false) { trailing.append((marks, right)) }
+        }
+        var best: Wings = (.empty, .empty)
+        var bestRank = (-1, -1, -1, -1, -5)
+        for left in leading {
+            for right in trailing where left.marks.isDisjoint(with: right.marks) {
+                let shown = left.marks.union(right.marks)
+                let agents = shown.filter { !$0.opensSound }
+                let hasSound = shown.contains(.player) || shown.contains(.bars)
+                let kinds = (agents.isEmpty ? 0 : 1) + (hasSound ? 1 : 0)
+                let onOriginalSide = left.marks.filter { $0 != .bars }.count + (right.marks.contains(.bars) ? 1 : 0)
+                let identities = agents.count + (shown.contains(.player) ? 1 : 0)
+                let moved = shown.count - onOriginalSide
+                let rank = (kinds, onOriginalSide, identities, agents.contains(.agent(0)) ? 1 : 0, -moved)
+                if rank > bestRank { best = (left.wing, right.wing); bestRank = rank }
+            }
+        }
+        return best
     }
+
+    private enum Density: CaseIterable { case regular, compact, tight }
 
     private struct Wing {
         struct Glyph {
@@ -155,11 +124,16 @@ struct CompactNotchMetrics {
         init(glyphs: [Glyph], width: CGFloat) { self.glyphs = glyphs; self.width = width }
 
         init?(_ indicators: [CompactIndicator], leading: Bool, height: CGFloat, attached: Bool,
-              small: Bool, limit: CGFloat) {
+              density: Density, limit: CGFloat) {
             guard let first = indicators.first, let last = indicators.last else { self = .empty; return }
             let outermost = leading ? first : last
             let innermost = leading ? last : first
-            let outer = (attached ? CGFloat(12) : 6) - (outermost == .player ? 1 : 0)
+            let outer: CGFloat
+            switch density {
+            case .regular: outer = (attached ? CGFloat(12) : 6) - (outermost == .player ? 1 : 0)
+            case .compact: outer = attached ? 10 : 6
+            case .tight: outer = attached ? (outermost == .bars ? 7 : 9) : 5
+            }
             let cameraInset: CGFloat
             switch innermost {
             case .agent: cameraInset = attached ? 5 : 6
@@ -171,18 +145,27 @@ struct CompactNotchMetrics {
             for indicator in indicators {
                 if let previous = marks.last {
                     let twoAgents = !indicator.opensSound && !previous.indicator.opensSound
-                    length += twoAgents && !small ? 5 : 3
+                    length += density == .tight ? 2 : (twoAgents && density == .regular ? 5 : 3)
                 }
                 let size: CGFloat
-                switch indicator {
-                case .agent: size = small ? 14 : min(18, max(14, height - 12))
-                case .player: size = small ? 18 : min(26, max(16, height - 8))
-                case .bars: size = 16
+                switch (indicator, density) {
+                case (.agent, .regular): size = min(18, max(14, height - 12))
+                case (.player, .regular): size = min(26, max(16, height - 8))
+                case (.bars, .regular): size = 16
+                case (.agent, .compact): size = 14
+                case (.player, .compact): size = 18
+                case (.bars, .compact): size = 12
+                case (.agent, .tight): size = 12
+                case (.player, .tight): size = 15
+                case (.bars, .tight): size = 8
                 }
                 marks.append(Glyph(indicator: indicator, size: size, start: length))
                 length += size
             }
-            let inner = min(cameraInset, max(2, limit - outer - length))
+            // The four bars have an optical margin inside their square. In a narrow slot
+            // that margin can meet the camera edge while the 7pt shoulder stays clear.
+            let minimumInset: CGFloat = density == .tight ? (innermost == .bars ? 0 : 1) : 2
+            let inner = min(cameraInset, max(minimumInset, limit - outer - length))
             let width = outer + length + inner
             guard width <= limit else { return nil }
             let startInset = leading ? outer : inner
@@ -284,7 +267,7 @@ struct PlaybackBars: NSViewRepresentable {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            // Shrink the existing animated layers for the miniature tab without restarting their clocks.
+            // A narrow menu-bar gap can shrink all four bars without restarting their animation.
             let scale = min(1, min(bounds.width, bounds.height) / 16)
             for (i, bar) in bars.enumerated() {
                 bar.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
