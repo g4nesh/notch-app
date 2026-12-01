@@ -57,6 +57,26 @@ import Testing
     #expect(Set(bars.map { $0.bounds.height }).count > 1)
 }
 
+@Test @MainActor func miniatureWaveFitsAllFourAnimatedBarsInTenPoints() throws {
+    _ = NSApplication.shared
+    let rect = CGRect(x: 0, y: 0, width: 10, height: 10)
+    let window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let spectrum = PlaybackBars.Spectrum(frame: rect)
+    window.contentView = spectrum
+    spectrum.setStyle(.moving)
+    spectrum.layout()
+    let bars = try #require(spectrum.layer?.sublayers)
+    #expect(bars.count == 4)
+    for bar in bars {
+        let wave = try #require(bar.animation(forKey: "playback") as? CAKeyframeAnimation)
+        let peaks = try #require(wave.values as? [NSNumber])
+        let scale = bar.affineTransform().a
+        #expect(scale == 0.625 && rect.contains(bar.frame))
+        #expect(peaks.allSatisfy { CGFloat(truncating: $0) * scale <= rect.height })
+    }
+    #expect(zip(bars, bars.dropFirst()).allSatisfy { $0.frame.maxX < $1.frame.minX })
+}
+
 /// Exercise the real window with synthetic player signals, without changing anyone's playback.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTCH_TEST_PLAYBACK"] == "1"))
 @MainActor func compactWindowRetractsOnPauseAndStop() async throws {

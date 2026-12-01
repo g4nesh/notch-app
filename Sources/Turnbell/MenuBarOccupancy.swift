@@ -7,6 +7,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
     struct Measurement: Equatable, Sendable {
         let space: CompactWingSpace
         let barHeight: CGFloat
+        var canUseCameraUnderside = false
     }
 
     struct Window {
@@ -88,7 +89,7 @@ struct MenuBarOccupancy: Equatable, Sendable {
                 frame.maxX >= displayBounds.maxX - 2
             if isBackdrop {
                 hasNativeBar = true
-            } else if menuBarUnavailable {
+            } else {
                 obstacles.append(frame)
             }
             let isItem = window.level == Self.statusLevel && meetsBar(frame) && frame.width < displayBounds.width / 2
@@ -101,8 +102,16 @@ struct MenuBarOccupancy: Equatable, Sendable {
         // Autohiding, a missing AX grant, and an unreadable title list never imply free space.
         let hidden = menuBarUnavailable && !hasNativeBar
         let titles = menuItems?.filter(meetsBar) ?? []
+        // Native titles normally stay outside the cutout. Check its full horizontal span
+        // against the actual hit targets before moving the centered tab up into this strip.
+        let stripBottom = max(cameraBounds.maxY + 1, displayBounds.minY + height)
+        let undersideClear = (hasNativeBar || hidden) && !(obstacles + (menuItems ?? [])).contains { frame in
+            !frame.isEmpty && frame.maxX > cameraBounds.minX && frame.minX < cameraBounds.maxX &&
+                frame.maxY > cameraBounds.maxY && frame.minY < stripBottom
+        }
         guard hidden || !titles.isEmpty else {
-            return Measurement(space: CompactWingSpace(leading: 0, trailing: 0), barHeight: height)
+            return Measurement(space: CompactWingSpace(leading: 0, trailing: 0), barHeight: height,
+                               canUseCameraUnderside: undersideClear)
         }
         var leading = cameraBounds.minX - displayBounds.minX
         var trailing = hidden || !status.isEmpty ? displayBounds.maxX - cameraBounds.maxX : 0
@@ -117,7 +126,8 @@ struct MenuBarOccupancy: Equatable, Sendable {
                 trailing = min(trailing, max(0, frame.minX - cameraBounds.maxX - Self.gutter))
             }
         }
-        return Measurement(space: CompactWingSpace(leading: leading, trailing: trailing), barHeight: height)
+        return Measurement(space: CompactWingSpace(leading: leading, trailing: trailing), barHeight: height,
+                           canUseCameraUnderside: undersideClear)
     }
 
     private func menuItemFrames() -> [CGRect]? {

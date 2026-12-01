@@ -23,7 +23,7 @@ The notch unfolds from the camera and closes back into it. Indicators use the sp
 | Tab | What you can do |
 | --- | --- |
 | Activity | See each running session’s project, elapsed time, and latest tool activity. Open a recent result to read it or reply. Unsent drafts stay with their sessions. |
-| Sound | Control Spotify or Apple Music and adjust supported output devices. During playback, the compact notch shows the player icon and animated bars. |
+| Sound | Control Spotify or Apple Music and adjust supported output devices. During playback, the compact notch shows a small waveform. Identified players such as Spotify have an app icon alongside it. |
 | Shelf | Drop files onto the notch, then drag them into another app or reveal them in Finder. Removing a shelf entry keeps the original file. |
 | Apps (bell) | See upcoming calendar events and the latest visible notification banner, including Messages. Open Google Calendar, Messages, or a configured ChatGPT Dot from the panel. |
 

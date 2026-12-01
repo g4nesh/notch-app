@@ -25,6 +25,7 @@ struct MenuBarOccupancyTests {
         #expect(geometry.space.leading == 85)
         #expect(geometry.space.trailing == 15)
         #expect(geometry.barHeight == 37)
+        #expect(geometry.canUseCameraUnderside)
     }
 
     @Test func wrappedTitlesBlockTheRightSideEvenWhenTheFirstStatusItemIsFarAway() {
@@ -39,6 +40,7 @@ struct MenuBarOccupancyTests {
         let missingMenu = measure([backdrop], titles: nil)
         #expect(missingMenu.space.leading == 0 && missingMenu.space.trailing == 0)
         #expect(missingMenu.barHeight == 37)
+        #expect(missingMenu.canUseCameraUnderside)
         let missingStatus = measure([backdrop], titles: [CGRect(x: 500, y: 0, width: 52, height: 37)])
         #expect(missingStatus.space.leading == 105 && missingStatus.space.trailing == 0)
     }
@@ -46,11 +48,13 @@ struct MenuBarOccupancyTests {
     @Test func hardHiddenPresentationRequiresTheMenuBackdropToBeGone() {
         let noEvidence = measure([], titles: nil)
         #expect(noEvidence.space.leading == 0 && noEvidence.space.trailing == 0)
+        #expect(!noEvidence.canUseCameraUnderside)
         let native = MenuBarOccupancy.Window(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 37), isWindowServer: true)
         let transitioning = measure([native], titles: nil, menuBarUnavailable: true)
         #expect(transitioning.space.leading == 0 && transitioning.space.trailing == 0)
         let hidden = measure([], titles: nil, menuBarUnavailable: true)
         #expect(hidden.space.leading == 663 && hidden.space.trailing == 664)
+        #expect(hidden.canUseCameraUnderside)
     }
 
     @Test func hardHiddenMenusStillRespectAppOverlaysAndTheNativeStatusItem() {
@@ -65,6 +69,21 @@ struct MenuBarOccupancyTests {
         let blocked = measure(windows + [.init(level: status + 1, frame: CGRect(x: 590, y: 0, width: 310, height: 48))],
                               titles: nil, menuBarUnavailable: true)
         #expect(blocked.space.leading == 0 && blocked.space.trailing == 0)
+        #expect(!blocked.canUseCameraUnderside)
+    }
+
+    @Test func onlyAClearStripBelowThePhysicalCameraCanHoldThePlaybackTab() {
+        let row = CGRect(x: 0, y: 0, width: 1512, height: 37)
+        let native = MenuBarOccupancy.Window(level: menu, frame: row, isWindowServer: true)
+        let underCamera = CGRect(x: 705, y: 33, width: 50, height: 32)
+        let ownPID = Int(ProcessInfo.processInfo.processIdentifier)
+        #expect(!measure([.init(level: menu, frame: row)], titles: nil).canUseCameraUnderside)
+        #expect(measure([native, .init(level: status + 1, frame: underCamera, ownerPID: ownPID)], titles: nil).canUseCameraUnderside)
+        #expect(!measure([native, .init(level: status, frame: underCamera, ownerPID: ownPID)], titles: nil).canUseCameraUnderside)
+        #expect(!measure([native, .init(level: status + 1, frame: underCamera, ownerPID: -1)], titles: nil).canUseCameraUnderside)
+        #expect(!measure([native], titles: [CGRect(x: 648, y: 0, width: 35, height: 35)]).canUseCameraUnderside)
+        #expect(measure([native, .init(level: status, frame: CGRect(x: 848, y: 0, width: 20, height: 37))],
+                        titles: [CGRect(x: 660, y: 0, width: 35, height: 32)]).canUseCameraUnderside)
     }
 
     @Test func anOffsetDisplayIgnoresNeighboringMenuBarsTallWindowsAndFullWidthSurfaces() {

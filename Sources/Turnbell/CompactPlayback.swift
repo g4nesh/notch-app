@@ -39,11 +39,17 @@ struct CompactNotchMetrics {
     let trailingWidth: CGFloat
     let width: CGFloat
 
-    init(height: CGFloat, cameraWidth: CGFloat, activeProviders: Int, hasPlayback: Bool,
-         wingSpace: CompactWingSpace = .unrestricted) {
+    private static func indicators(activeProviders: Int, hasPlayback: Bool, hasPlayerMark: Bool) -> [CompactIndicator] {
         let count = max(0, min(AgentSource.allCases.count, activeProviders))
         let agents = (0..<count).map(CompactIndicator.agent)
-        let indicators = agents + (hasPlayback ? [.player, .bars] : [])
+        guard hasPlayback else { return agents }
+        return agents + (hasPlayerMark ? [.player, .bars] : [.bars])
+    }
+
+    init(height: CGFloat, cameraWidth: CGFloat, activeProviders: Int, hasPlayback: Bool,
+         hasPlayerMark: Bool = true, wingSpace: CompactWingSpace = .unrestricted) {
+        let indicators = Self.indicators(activeProviders: activeProviders, hasPlayback: hasPlayback,
+                                         hasPlayerMark: hasPlayerMark)
         let attached = cameraWidth > 0
         let fit = Self.fit(indicators, height: height, attached: attached, space: wingSpace)
         let leading = fit?.leading ?? Wing.empty
@@ -54,15 +60,37 @@ struct CompactNotchMetrics {
         placements = leading.placements(at: 0) + trailing.placements(at: leading.width + cameraWidth)
     }
 
-    init(centering row: Self, belowCameraWidth cameraWidth: CGFloat) {
-        width = max(cameraWidth, row.width + 24)
+    /// Size the visible tab around the marks. The parent window stays at least as wide as the camera.
+    static func tab(belowCameraWidth cameraWidth: CGFloat, activeProviders: Int, hasPlayback: Bool,
+                    hasPlayerMark: Bool) -> (metrics: Self, size: CGSize) {
+        let marks = indicators(activeProviders: activeProviders, hasPlayback: hasPlayback, hasPlayerMark: hasPlayerMark)
+        let sizes: [CGFloat] = marks.map { mark in
+            switch mark {
+            case .agent: return 13
+            case .player: return 15
+            case .bars: return 10
+            }
+        }
+        let gap: CGFloat = 3
+        let contentWidth = sizes.reduce(0, +) + gap * CGFloat(max(0, marks.count - 1))
+        let waveOnly = marks == [.bars]
+        let tabWidth = waveOnly ? 32 : contentWidth + 12
+        let tabHeight: CGFloat = waveOnly ? 12 : (marks.contains(.player) ? 19 : 18)
+        var x = (tabWidth - contentWidth) / 2
+        let glyphs = zip(marks, sizes).map { mark, size in
+            let glyph = Wing.Glyph(indicator: mark, size: size, start: x)
+            x += size + gap
+            return glyph
+        }
+        let row = Wing(glyphs: glyphs, width: tabWidth)
+        return (Self(centering: row, belowCameraWidth: cameraWidth), CGSize(width: tabWidth, height: tabHeight))
+    }
+
+    private init(centering row: Wing, belowCameraWidth cameraWidth: CGFloat) {
+        width = max(cameraWidth, row.width)
         leadingWidth = (width - cameraWidth) / 2
         trailingWidth = leadingWidth
-        let origin = (width - row.width) / 2
-        placements = row.placements.map {
-            Placement(indicator: $0.indicator, start: origin + $0.start, size: $0.size,
-                      hit: (origin + $0.hit.lowerBound)..<(origin + $0.hit.upperBound))
-        }
+        placements = row.placements(at: (width - row.width) / 2)
     }
 
     func isSoundWing(_ x: CGFloat, in frame: CGRect) -> Bool {
@@ -76,7 +104,7 @@ struct CompactNotchMetrics {
                             space: CompactWingSpace) -> Wings? {
         // At most four glyphs. Preserve their usual sides where possible and never split a glyph.
         // The animated bars can yield their spot to an agent or the actual player logo.
-        let groups = indicators.contains(.bars) ? [indicators, indicators.filter { $0 != .bars }] : [indicators]
+        let groups = indicators.contains(.player) ? [indicators, indicators.filter { $0 != .bars }] : [indicators]
         for group in groups {
             var best: Wings?
             var bestCost = Int.max
@@ -124,7 +152,7 @@ struct CompactNotchMetrics {
         let glyphs: [Glyph]
         let width: CGFloat
         static let empty = Self(glyphs: [], width: 0)
-        private init(glyphs: [Glyph], width: CGFloat) { self.glyphs = glyphs; self.width = width }
+        init(glyphs: [Glyph], width: CGFloat) { self.glyphs = glyphs; self.width = width }
 
         init?(_ indicators: [CompactIndicator], leading: Bool, height: CGFloat, attached: Bool,
               small: Bool, limit: CGFloat) {
@@ -256,8 +284,11 @@ struct PlaybackBars: NSViewRepresentable {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            // Shrink the existing animated layers for the miniature tab without restarting their clocks.
+            let scale = min(1, min(bounds.width, bounds.height) / 16)
             for (i, bar) in bars.enumerated() {
-                bar.position = CGPoint(x: bounds.midX - 6 + CGFloat(i * 4), y: bounds.midY)
+                bar.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+                bar.position = CGPoint(x: bounds.midX + CGFloat(i * 4 - 6) * scale, y: bounds.midY)
             }
             CATransaction.commit()
         }
