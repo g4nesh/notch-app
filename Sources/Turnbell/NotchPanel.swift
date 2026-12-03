@@ -486,6 +486,15 @@ struct NotchResize {
     var targetCenterX: CGFloat = 0
     var timingDistance: CGFloat?
 
+    // The compositor can present the foreground one refresh behind the black shell.
+    // Fade it in the slow first part of collapse, then restore it for the compact row.
+    func collapsingOpacity(at time: TimeInterval) -> CGFloat {
+        let elapsed = max(0, time - began)
+        let fadeOut = max(0, 1 - elapsed / 0.045)
+        let fadeIn = min(1, max(0, (elapsed - 0.125) / 0.055))
+        return max(fadeOut * fadeOut, fadeIn)
+    }
+
     func sample(at time: TimeInterval) -> (size: CGSize, velocity: CGSize, centerX: CGFloat, centerVelocity: CGFloat, finished: Bool) {
         let elapsed = max(0, time - began)
         let width = abs(target.width - from.width), height = abs(target.height - from.height)
@@ -1054,7 +1063,8 @@ final class NotchPanelController: NSObject {
 
     @objc private func advanceFrame() {
         guard let resize else { return }
-        let tick = resize.sample(at: CACurrentMediaTime())
+        let now = CACurrentMediaTime()
+        let tick = resize.sample(at: now)
         // Commit window geometry, hit testing and the silhouette in the same display pass.
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.allowsImplicitAnimation = false
@@ -1063,6 +1073,12 @@ final class NotchPanelController: NSObject {
         defer {
             CATransaction.commit()
             NSAnimationContext.endGrouping()
+        }
+        if case .idle = content, container?.attached == true, !resize.opening, !resize.playbackOnly,
+           resize.from.height > resize.target.height {
+            container?.alphaValue = resize.collapsingOpacity(at: now)
+        } else {
+            container?.alphaValue = 1
         }
         if tick.finished {
             panel.setFrame(targetFrame, display: false)
@@ -1086,6 +1102,7 @@ final class NotchPanelController: NSObject {
     }
 
     private func cancelResize() {
+        container?.alphaValue = 1
         stopFrames?()
         stopFrames = nil
         resize = nil

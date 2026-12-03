@@ -68,6 +68,17 @@ import Testing
     }
 }
 
+@Test func collapsingForegroundClearsBeforeTheCardCanEscapeItsBackground() {
+    let motion = NotchResize(from: CGSize(width: 403, height: 151), velocity: .zero,
+                             target: CGSize(width: 277, height: 32), began: 0, opening: false)
+    #expect(motion.collapsingOpacity(at: 0) == 1)
+    #expect(motion.collapsingOpacity(at: 0.025) < 0.25)
+    for ms in stride(from: 45, through: 125, by: 5) {
+        #expect(motion.collapsingOpacity(at: Double(ms) / 1000) == 0)
+    }
+    #expect(motion.collapsingOpacity(at: 0.181) == 1)
+}
+
 @Test func hoverMorphStagesWidthAndHeightWithoutRecoil() {
     let compact = CGSize(width: 185, height: 32)
     let expanded = CGSize(width: 403, height: 326)
