@@ -8,11 +8,14 @@ struct MenuBarOccupancy: Equatable, Sendable {
         let space: CompactWingSpace
         let barHeight: CGFloat
         let compactSpace: CompactWingSpace
+        let shoulderRoom: CGFloat
 
-        init(space: CompactWingSpace, barHeight: CGFloat, compactSpace: CompactWingSpace? = nil) {
+        init(space: CompactWingSpace, barHeight: CGFloat, compactSpace: CompactWingSpace? = nil,
+             shoulderRoom: CGFloat? = nil) {
             self.space = space
             self.barHeight = barHeight
             self.compactSpace = compactSpace ?? space
+            self.shoulderRoom = shoulderRoom ?? min(self.compactSpace.leading, self.compactSpace.trailing)
         }
     }
 
@@ -150,12 +153,17 @@ struct MenuBarOccupancy: Equatable, Sendable {
         // is distinct from autohide, where moving the pointer can immediately reveal menus.
         var expanded = CompactWingSpace(leading: 0, trailing: 0)
         let band = CGRect(x: displayBounds.minX, y: displayBounds.minY, width: displayBounds.width, height: height)
+        let row = clearance(titles + intersecting(band), leading: left, trailing: right)
         if hidden {
             expanded = clearance(obstacles.filter { $0.intersects(band) }, leading: left, trailing: right)
         } else if !titles.isEmpty {
-            expanded = clearance(titles + intersecting(band), leading: left, trailing: hasStatusItems ? right : 0)
+            expanded = CompactWingSpace(leading: row.leading, trailing: hasStatusItems ? row.trailing : 0)
         }
-        return Measurement(space: expanded, barHeight: height, compactSpace: compact)
+        // The silhouette can grow evenly on both sides up to the first occupied side.
+        // A control below the camera's lower edge still constrains this full-height strip.
+        let shoulders = hidden ? expanded : row
+        return Measurement(space: expanded, barHeight: height, compactSpace: compact,
+                           shoulderRoom: min(limit, shoulders.leading, shoulders.trailing))
     }
 
     private func menuItemFrames() -> [CGRect]? {

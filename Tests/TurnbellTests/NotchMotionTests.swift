@@ -35,7 +35,60 @@ import Testing
         }
         #expect(!painted(870, 945) && !painted(885, 960) && !painted(900, 981))
         #expect(painted(camera.midX, 981) && painted(camera.midX, band.bottom - 1))
-        #expect(painted(frame.maxX - 2, band.bottom - 12))
+        #expect(painted(frame.maxX - 2, band.bottom - NotchMenuBand.shoulderDepth - 1))
+    }
+}
+
+@Test func crowdedShouldersSweepFromTheCameraToTheBodyWithoutAShelf() {
+    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
+    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 0, trailing: 0))
+    let depth = NotchMenuBand.shoulderDepth
+    let width: CGFloat = 397, inset: CGFloat = 14
+    for bodyHeight: CGFloat in [3, depth / 2, depth, 82] {
+        let frame = CGRect(x: camera.midX - width / 2, y: band.bottom - bodyHeight,
+                           width: width, height: camera.maxY - band.bottom + bodyHeight)
+        let rect = CGRect(origin: .zero, size: frame.size)
+        let mask = band.mask(CGPath(rect: rect, transform: nil), in: frame, sideInset: inset)
+        let span = (width - camera.width) / 2 - inset
+        for direction: CGFloat in [-1, 1] {
+            func painted(across: CGFloat, below: CGFloat) -> Bool {
+                let x = width / 2 + direction * (camera.width / 2 + span * across)
+                return mask.contains(CGPoint(x: x, y: bodyHeight - below))
+            }
+            #expect(!painted(across: 0.01, below: -1))
+            #expect(!painted(across: 0.10, below: 1))
+            if bodyHeight >= depth / 2 {
+                #expect(painted(across: 0.15, below: depth * 0.4))
+                #expect(!painted(across: 0.75, below: depth * 0.4))
+            }
+            if bodyHeight >= depth {
+                #expect(painted(across: 0.75, below: depth * 0.75))
+                #expect(!painted(across: 0.99, below: depth * 0.75))
+                #expect(painted(across: 0.99, below: depth - 0.5))
+            }
+        }
+    }
+}
+
+@Test func clippedTopEarsStayInsideTheMenuLimitsAndOutsideTheHardware() {
+    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
+    let frame = CGRect(x: 555, y: 800, width: 401, height: 182)
+    let rect = CGPath(rect: CGRect(origin: .zero, size: frame.size), transform: nil)
+    for clearance: CGFloat in [0, 3, 24] {
+        let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: clearance, trailing: clearance))
+        let mask = band.mask(rect, in: frame, sideInset: 15)
+        for side: CGFloat in [-1, 1] {
+            let cameraEdge = side == -1 ? camera.minX : camera.maxX
+            func painted(_ distance: CGFloat, fromTop: CGFloat) -> Bool {
+                mask.contains(CGPoint(x: cameraEdge - frame.minX + side * distance, y: frame.height - fromTop))
+            }
+            #expect(painted(-0.25, fromTop: 16))
+            #expect(!painted(clearance + 0.25, fromTop: 1))
+            if clearance > 0 {
+                #expect(painted(clearance - min(2, clearance), fromTop: 0.1))
+                #expect(!painted(clearance - 0.5, fromTop: 16))
+            }
+        }
     }
 }
 

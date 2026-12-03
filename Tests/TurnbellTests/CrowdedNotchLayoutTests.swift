@@ -79,8 +79,13 @@ struct CrowdedNotchLayoutTests {
                 #expect(layout.attached && layout.cameraWidth == camera.width)
                 #expect(layout.frame.maxY == normal.frame.maxY && layout.frame.width == normal.frame.width)
                 #expect(layout.frame.midX == normal.frame.midX)
-                #expect(layout.headerTopInset == 40 && layout.headerCameraWidth == 0)
-                #expect(layout.frame.height - layout.headerHeight == normal.frame.height - normal.headerHeight)
+                #expect(layout.headerTopInset >= 40 + NotchMenuBand.shoulderDepth - 2 && layout.headerCameraWidth == 0)
+                #expect(layout.uncrowdedSize == normal.frame.size)
+                if case .completion = content {
+                    #expect(layout.frame.height - layout.headerHeight == NotchLayout.completionBottom)
+                } else {
+                    #expect(layout.frame.height - layout.headerHeight == normal.frame.height - normal.headerHeight)
+                }
             }
         }
         let slackBeyondLabels = NotchLayout(screen: screen, content: .activity, page: .activity, active: 0, recent: 0,
@@ -129,6 +134,41 @@ struct CrowdedNotchLayoutTests {
         #expect(externalGeneric.uncrowdedSize == externalPrevious.frame.size)
     }
 
+    @Test func crowdedResultFitsTheHeadlineAndOnlyTheExcerptItDisplays() {
+        let screen = Screen()
+        func result(_ summary: String?) -> NotchLayout {
+            var event = CompletionEvent.preview(.codex)
+            event.summary = summary
+            return NotchLayout(screen: screen, content: .completion(event), page: .activity, active: 0, recent: 0,
+                               wingSpace: .init(leading: 0, trailing: 15), menuBarHeight: 38)
+        }
+        let empty = result(nil), short = result("Build passed.")
+        let long = result(String(repeating: "A long line of readable output. ", count: 12))
+        #expect(result("   \n  ").frame == empty.frame)
+        #expect(empty.headerRowHeight == 24)
+        let markTop = empty.headerTopInset + (empty.headerRowHeight - 18) / 2
+        #expect(markTop >= 38 + NotchMenuBand.shoulderDepth)
+        #expect(short.frame.height - empty.frame.height == NotchLayout.completionExcerptGap + NotchLayout.completionLineHeight)
+        #expect(long.frame.height - short.frame.height == NotchLayout.completionLineHeight)
+        // A wrapped excerpt still fits inside the previous 24pt header plus 62pt body.
+        #expect(long.frame.height - 38 <= 86)
+        #expect(long.uncrowdedSize == short.uncrowdedSize)
+    }
+
+    @Test func unverifiedHeaderUsesOnlyTheDepthOfTheActualBend() {
+        let screen = Screen()
+        func result(room: CGFloat) -> NotchLayout {
+            NotchLayout(screen: screen, content: .completion(.preview(.codex)), page: .activity, active: 0, recent: 0,
+                        wingSpace: .init(leading: 96, trailing: 96), menuBarHeight: 38,
+                        headerWingSpace: .init(leading: 0, trailing: 0), shoulderRoom: room)
+        }
+        let tight = result(room: 15), medium = result(room: 80), wide = result(room: 96)
+        #expect(tight.headerTopInset > medium.headerTopInset && medium.headerTopInset > wide.headerTopInset)
+        #expect(wide.headerTopInset == 43 && wide.headerCameraWidth == 0)
+        #expect(wide.menuBandSpace.leading == wide.cameraWidth / 2 && wide.menuBandSpace.trailing == wide.cameraWidth / 2)
+        #expect(wide.uncrowdedSize == tight.uncrowdedSize)
+    }
+
     @Test func onlyExpandedControlsUseTheVerifiedHeaderSpace() {
         let screen = Screen()
         let measured = CompactWingSpace(leading: 100, trailing: 100)
@@ -141,7 +181,7 @@ struct CrowdedNotchLayoutTests {
         let compact = layout(.idle)
         #expect(compact.compact.placements.map(\.indicator) == [.agent(0), .player, .bars])
         #expect(compact.frame.height == 32)
-        #expect(layout(.activity).headerTopInset == 38)
+        #expect(layout(.activity).headerTopInset >= 38 + NotchMenuBand.shoulderDepth - 2)
     }
 
     @Test func externalScreenHandlesEitherDockEdgeAndAutoHiddenMenus() {

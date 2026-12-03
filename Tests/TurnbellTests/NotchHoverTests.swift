@@ -77,9 +77,15 @@ import Testing
     #expect(layout(.shelf, shelfCount: 0).frame.height < three.frame.height)
     #expect(sound.frame.midX == three.frame.midX && sound.frame.maxY == three.frame.maxY)
 
-    #expect(sound.openingOpacity(at: sound.frame.width - 25) == 0)
-    #expect(sound.openingOpacity(at: sound.frame.width - 12) == 0.5)
-    #expect(sound.openingOpacity(at: sound.frame.width) == 1)
+    #expect(sound.openingOpacity(at: CGSize(width: sound.frame.width - 48, height: sound.frame.height)) == 0)
+    #expect(sound.openingOpacity(at: CGSize(width: sound.frame.width - 24, height: sound.frame.height)) == 0.5)
+    #expect(sound.openingOpacity(at: sound.frame.size) == 1)
+    let reminder = NotchLayout(screen: screen, content: .completion(.preview(.codex)), page: .activity,
+                               active: 0, recent: 0, wingSpace: .init(leading: 0, trailing: 0))
+    let targetWidth = reminder.frame.width
+    #expect(reminder.openingOpacity(at: CGSize(width: targetWidth, height: reminder.headerHeight - 20)) == 0)
+    #expect(reminder.openingOpacity(at: CGSize(width: targetWidth, height: reminder.headerHeight - 10)) == 0.5)
+    #expect(reminder.openingOpacity(at: reminder.frame.size) == 1)
 }
 
 /// Opt-in because this checks the real pointer against a physical camera housing.

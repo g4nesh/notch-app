@@ -121,47 +121,85 @@ struct NotchSurface: View {
     }
 
     private func completion(_ event: CompletionEvent) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+        let belowCamera = layout.headerTopInset > 0
+        return ZStack(alignment: belowCamera ? .topTrailing : .bottomTrailing) {
             Button { showResult(event) } label: {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        HStack(spacing: 6) {
-                            NotchAgentMark(source: event.source, size: 13)
-                            Text(event.source.displayName).font(.system(size: 11, weight: .semibold))
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Color.clear.frame(width: layout.headerCameraWidth)
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(accent)
-                            Text("Finished").font(.system(size: 10, weight: .medium))
-                        }.frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .frame(height: layout.headerRowHeight)
-                    .padding(.top, layout.headerTopInset)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(event.project)
-                                .font(.system(size: 15, weight: .semibold))
-                                .lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8, weight: .semibold)).foregroundStyle(secondary)
-                            Spacer(minLength: 0)
-                        }
-                        if let excerpt = preview(event.summary) {
-                            Text(verbatim: excerpt)
-                                .font(.system(size: 11)).foregroundStyle(secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.trailing, 29)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                Group {
+                    if belowCamera { completionBelowCamera(event) }
+                    else { cameraCompletion(event) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(event.source.displayName) finished in \(event.project). Read result and reply.")
-            control("xmark", label: "Close", action: dismiss).padding(.bottom, 8)
+            control("xmark", label: "Close", action: dismiss)
+                .padding(belowCamera ? .top : .bottom, belowCamera ? layout.headerTopInset : 8)
         }
-        .padding(.horizontal, layout.attached ? 22 : 16)
+        .padding(.horizontal, layout.attached ? NotchLayout.completionInset : 16)
+    }
+
+    private func completionBelowCamera(_ event: CompletionEvent) -> some View {
+        VStack(alignment: .leading, spacing: NotchLayout.completionExcerptGap) {
+            HStack(spacing: 8) {
+                NotchAgentMark(source: event.source, size: 18)
+                HStack(spacing: 4) {
+                    Text(verbatim: event.project).font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(secondary)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(accent)
+                    Text("\(event.source.displayName) finished").font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(secondary).lineLimit(1)
+                }.fixedSize()
+            }
+            .padding(.trailing, 32) // Leave the separate Close button a full 24pt target.
+            .frame(height: layout.headerRowHeight)
+            if let excerpt = event.previewText {
+                Text(verbatim: excerpt).font(.system(size: 11)).foregroundStyle(secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, NotchLayout.completionTextIndent)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.top, layout.headerTopInset)
+    }
+
+    private func cameraCompletion(_ event: CompletionEvent) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    NotchAgentMark(source: event.source, size: 13)
+                    Text(event.source.displayName).font(.system(size: 11, weight: .semibold))
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: layout.headerCameraWidth)
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(accent)
+                    Text("Finished").font(.system(size: 10, weight: .medium))
+                }.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: layout.headerRowHeight)
+            .padding(.top, layout.headerTopInset)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(event.project)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(secondary)
+                    Spacer(minLength: 0)
+                }
+                if let excerpt = event.previewText {
+                    Text(verbatim: excerpt)
+                        .font(.system(size: 11)).foregroundStyle(secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.trailing, 29)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
     }
 
     private var expanded: some View {
@@ -342,7 +380,7 @@ struct NotchSurface: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.project).font(.system(size: 12, weight: .medium))
                         .lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: preview(event.summary) ?? event.source.displayName)
+                    Text(verbatim: event.previewText ?? event.source.displayName)
                         .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
                 }
                 Spacer(minLength: 6)
@@ -370,9 +408,12 @@ struct NotchSurface: View {
         }
     }
 
-    private func preview(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let text = value.prefix(280).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+}
+
+extension CompletionEvent {
+    var previewText: String? {
+        guard let summary else { return nil }
+        let text = summary.prefix(280).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         return text.isEmpty ? nil : text
     }
 }
