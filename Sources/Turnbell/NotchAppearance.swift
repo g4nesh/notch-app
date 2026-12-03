@@ -21,6 +21,29 @@ struct NotchOutline: Shape {
         set { ear = newValue.first; bottom = newValue.second }
     }
 
+    /// One top-anchored contour for every frame, independent of menu occupancy.
+    static func panelPath(in bounds: CGRect, attached: Bool, headerHeight: CGFloat) -> CGPath {
+        let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
+        let openness = travel * travel * (3 - 2 * travel)
+        var shape = NotchOutline(attached: attached, expanded: false)
+        shape.animatableData = .init(6 + (NotchOutline.expandedEar - 6) * openness, 14 + 6 * openness)
+        let path = shape.path(in: bounds).cgPath
+        // AppKit backing layers use a bottom-left origin. SwiftUI's notch shape
+        // is defined from the top edge, where the camera cutout is anchored.
+        var flip = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
+        return path.copy(using: &flip) ?? path
+    }
+
+    static func interactivePath(_ outline: CGPath, frame: CGRect, menuHitArea: CGRect) -> CGPath {
+        let clearance = menuHitArea.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let allowed = CGMutablePath()
+        allowed.addRect(clearance)
+        if clearance.minY > 0 {
+            allowed.addRect(CGRect(x: 0, y: 0, width: frame.width, height: clearance.minY))
+        }
+        return outline.intersection(allowed)
+    }
+
     func path(in r: CGRect) -> Path {
         guard attached else {
             return RoundedRectangle(cornerRadius: bottom, style: .continuous).path(in: r)

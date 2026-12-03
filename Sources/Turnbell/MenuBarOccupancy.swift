@@ -8,14 +8,14 @@ struct MenuBarOccupancy: Equatable, Sendable {
         let space: CompactWingSpace
         let barHeight: CGFloat
         let compactSpace: CompactWingSpace
-        let shoulderRoom: CGFloat
+        let menuSpace: CompactWingSpace
 
         init(space: CompactWingSpace, barHeight: CGFloat, compactSpace: CompactWingSpace? = nil,
-             shoulderRoom: CGFloat? = nil) {
+             menuSpace: CompactWingSpace? = nil) {
             self.space = space
             self.barHeight = barHeight
             self.compactSpace = compactSpace ?? space
-            self.shoulderRoom = shoulderRoom ?? min(self.compactSpace.leading, self.compactSpace.trailing)
+            self.menuSpace = menuSpace ?? self.compactSpace
         }
     }
 
@@ -159,11 +159,10 @@ struct MenuBarOccupancy: Equatable, Sendable {
         } else if !titles.isEmpty {
             expanded = CompactWingSpace(leading: row.leading, trailing: hasStatusItems ? row.trailing : 0)
         }
-        // The silhouette can grow evenly on both sides up to the first occupied side.
-        // A control below the camera's lower edge still constrains this full-height strip.
-        let shoulders = hidden ? expanded : row
+        // Hit testing must also account for controls that intersect only the bottom of the menu.
+        let visible = hidden ? expanded : row
         return Measurement(space: expanded, barHeight: height, compactSpace: compact,
-                           shoulderRoom: min(limit, shoulders.leading, shoulders.trailing))
+                           menuSpace: .init(leading: min(limit, visible.leading), trailing: min(limit, visible.trailing)))
     }
 
     private func menuItemFrames() -> [CGRect]? {

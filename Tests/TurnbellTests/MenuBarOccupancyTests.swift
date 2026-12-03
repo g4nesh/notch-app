@@ -84,21 +84,21 @@ struct MenuBarOccupancyTests {
         for windows in [[chrome], [chrome, native]] {
             let open = measure(windows, titles: nil)
             #expect(open.compactSpace == CompactWingSpace(leading: 96, trailing: 96))
-            #expect(open.shoulderRoom == 96)
+            #expect(open.menuSpace == .init(leading: 96, trailing: 96))
             let crowded = measure(windows + [slack, cursor], titles: nil)
             #expect(crowded.compactSpace == CompactWingSpace(leading: 96, trailing: 15))
-            #expect(crowded.shoulderRoom == 15)
+            #expect(crowded.menuSpace == .init(leading: 96, trailing: 15))
             #expect(crowded.space == CompactWingSpace(leading: 0, trailing: 0))
         }
     }
 
-    @Test func lowerMenuControlsConstrainGrowingShouldersIndependentlyOfTheCompactRow() {
+    @Test func lowerMenuControlsRetainClicksIndependentlyOfTheCompactRow() {
         let backdrop = MenuBarOccupancy.Window(level: menu, frame: CGRect(x: 0, y: 0, width: 1512, height: 38),
                                               isWindowServer: true)
         let lowerControl = MenuBarOccupancy.Window(level: status + 1, frame: CGRect(x: 870, y: 33, width: 40, height: 5))
         let result = measure([backdrop, lowerControl], titles: nil)
         #expect(result.compactSpace == .init(leading: 96, trailing: 96))
-        #expect(result.shoulderRoom == 16)
+        #expect(result.menuSpace == .init(leading: 96, trailing: 16))
         #expect(result.space == .init(leading: 0, trailing: 0))
     }
 

@@ -17,6 +17,27 @@ extension View {
     }
 }
 
+struct NotchActivityHeader: View {
+    @Environment(\.notchAccent) private var accent
+    let count: Int
+    let cameraWidth: CGFloat
+
+    var body: some View {
+        let active = count > 0
+        let secondary = Color(white: 0.66)
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(active ? accent : Color(white: 0.48)).frame(width: 5, height: 5)
+                Text(active ? "\(count) running" : "Idle")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(active ? accent : secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: cameraWidth)
+            PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+}
+
 struct NotchSurface: View {
     @Environment(\.notchAccent) private var accent
     let content: NotchContent
@@ -65,7 +86,18 @@ struct NotchSurface: View {
         .frame(width: layout.frame.width, height: layout.frame.height, alignment: .top)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Settings…", action: settings)
+            Divider()
+            Button("Quit Notch", action: quit)
+                .keyboardShortcut("q", modifiers: .command)
+        }
         .onDrop(of: [.fileURL], delegate: NotchDrop(openShelf: openShelf))
+    }
+
+    private func quit() {
+        NSApp.terminate(nil)
     }
 
     private var handle: some View {
@@ -204,31 +236,30 @@ struct NotchSurface: View {
 
     private var expanded: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Circle().fill(active ? accent : Color(white: 0.48)).frame(width: 5, height: 5)
-                    Text(active ? "\(activities.count) running" : "Idle")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(active ? accent : secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: layout.headerCameraWidth)
-                PowerIndicator().frame(maxWidth: .infinity, alignment: .trailing)
+            Group {
+                if layout.attached {
+                    // The passive backdrop draws this row across the whole camera width.
+                    Color.clear
+                } else {
+                    NotchActivityHeader(count: activities.count, cameraWidth: 0)
+                }
             }
             .frame(height: layout.headerRowHeight)
             .contentShape(Rectangle())
             .onTapGesture(perform: toggleHeight)
             .help(fullHeight ? "Compact view" : "Taller view")
             .padding(.top, layout.headerTopInset)
-            HStack(spacing: 4) {
-                tab(.activity, name: "Activity", symbol: "waveform.path.ecg")
-                tab(.sound, name: "Sound", symbol: soundPlaying ? "waveform" : "speaker.wave.2")
-                tab(.shelf, name: "Shelf", symbol: "tray")
-                tab(.apps, name: "Apps", symbol: "bell", iconOnly: true)
+            HStack(spacing: 3) {
+                ViewThatFits(in: .horizontal) {
+                    tabs(iconOnly: false)
+                    tabs(iconOnly: true)
+                }
                 Spacer(minLength: 2)
                 if page == .activity || page == .apps {
                     control(fullHeight ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                             label: fullHeight ? "Compact view" : "Taller view", action: toggleHeight)
                 }
+                control("power", label: "Quit Notch", action: quit)
                 control("slider.horizontal.3", label: "Settings and connection checks", action: settings)
                 control("xmark", label: "Close", action: dismiss)
             }
@@ -301,14 +332,24 @@ struct NotchSurface: View {
         }
     }
 
-    private func tab(_ value: NotchPage, name: String, symbol: String, iconOnly: Bool = false) -> some View {
+    private func tabs(iconOnly: Bool) -> some View {
+        HStack(spacing: 3) {
+            tab(.activity, name: "Activity", symbol: "waveform.path.ecg", iconOnly: iconOnly)
+            tab(.sound, name: "Sound", symbol: soundPlaying ? "waveform" : "speaker.wave.2", iconOnly: iconOnly)
+            tab(.shelf, name: "Shelf", symbol: "tray", iconOnly: iconOnly)
+            tab(.apps, name: "Apps", symbol: "bell", iconOnly: true)
+        }
+        .fixedSize()
+    }
+
+    private func tab(_ value: NotchPage, name: String, symbol: String, iconOnly: Bool) -> some View {
         Button { select(value) } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(page == value || (value == .sound && soundPlaying) ? accent : secondary)
                 if !iconOnly { Text(name).font(.system(size: 12, weight: .semibold)) }
             }
-            .padding(.horizontal, 7).frame(height: NotchLayout.toolbarHeight)
+            .padding(.horizontal, iconOnly ? 6 : 4).frame(height: NotchLayout.toolbarHeight)
             .foregroundStyle(page == value ? Color.white : secondary)
             .background(Capsule().fill(page == value ? accent.opacity(0.15) : .clear))
             .contentShape(Capsule())

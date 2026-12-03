@@ -23,89 +23,49 @@ import Testing
     }
 }
 
-@Test func transparentMenuCutoutPreservesTheConnectedCenterAndWideBody() {
-    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
-    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 50, trailing: 15))
-    for width in stride(from: CGFloat(185), through: 405, by: 4) {
-        let frame = CGRect(x: camera.midX - width / 2, y: 982 - width / 2, width: width, height: width / 2)
-        let shape = CGPath(rect: CGRect(origin: .zero, size: frame.size), transform: nil)
-        let mask = band.mask(shape, in: frame)
-        func painted(_ x: CGFloat, _ y: CGFloat) -> Bool {
-            mask.contains(CGPoint(x: x - frame.minX, y: y - frame.minY))
-        }
-        #expect(!painted(870, 945) && !painted(885, 960) && !painted(900, 981))
-        #expect(painted(camera.midX, 981) && painted(camera.midX, band.bottom - 1))
-        #expect(painted(frame.maxX - 2, band.bottom - NotchMenuBand.shoulderDepth - 1))
-    }
-}
-
-@Test func crowdedShouldersSweepFromTheCameraToTheBodyWithoutAShelf() {
-    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
-    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 0, trailing: 0))
-    let depth = NotchMenuBand.shoulderDepth
-    let width: CGFloat = 397, inset: CGFloat = 14
-    for bodyHeight: CGFloat in [3, depth / 2, depth, 82] {
-        let frame = CGRect(x: camera.midX - width / 2, y: band.bottom - bodyHeight,
-                           width: width, height: camera.maxY - band.bottom + bodyHeight)
-        let rect = CGRect(origin: .zero, size: frame.size)
-        let mask = band.mask(CGPath(rect: rect, transform: nil), in: frame, sideInset: inset)
-        let span = (width - camera.width) / 2 - inset
-        for direction: CGFloat in [-1, 1] {
-            func painted(across: CGFloat, below: CGFloat) -> Bool {
-                let x = width / 2 + direction * (camera.width / 2 + span * across)
-                return mask.contains(CGPoint(x: x, y: bodyHeight - below))
-            }
-            #expect(!painted(across: 0.01, below: -1))
-            #expect(!painted(across: 0.10, below: 1))
-            if bodyHeight >= depth / 2 {
-                #expect(painted(across: 0.15, below: depth * 0.4))
-                #expect(!painted(across: 0.75, below: depth * 0.4))
-            }
-            if bodyHeight >= depth {
-                #expect(painted(across: 0.75, below: depth * 0.75))
-                #expect(!painted(across: 0.99, below: depth * 0.75))
-                #expect(painted(across: 0.99, below: depth - 0.5))
+@Test func inlineExpansionKeepsOneContinuousSidewallThroughTheMenuBoundary() {
+    let compact = CGSize(width: 185, height: 32)
+    for expanded in [CGSize(width: 403, height: 183), CGSize(width: 396, height: 91)] {
+        for opening in [true, false] {
+            let motion = NotchResize(from: opening ? compact : expanded, velocity: .zero,
+                                     target: opening ? expanded : compact, began: 0, opening: opening)
+            for ms in stride(from: 0, through: 360, by: 6) {
+                let size = motion.sample(at: Double(ms) / 1000).size
+                let path = NotchOutline.panelPath(in: CGRect(origin: .zero, size: size),
+                                                  attached: true, headerHeight: compact.height)
+                // At both ends of the menu bar the same x position is inside the notch.
+                // A second shoulder, even a curved one, leaves the upper sample transparent.
+                for x in [CGFloat(16), size.width - 16] {
+                    #expect(path.contains(CGPoint(x: x, y: size.height - 16)))
+                    if size.height >= 66 {
+                        for depth: CGFloat in [31, 37, 38, 39, 46] {
+                            #expect(path.contains(CGPoint(x: x, y: size.height - depth)))
+                        }
+                    }
+                }
+                #expect(path.contains(CGPoint(x: size.width / 2, y: size.height - 1)))
+                #expect(!path.contains(CGPoint(x: 1, y: 1)))
             }
         }
     }
 }
 
-@Test func clippedTopEarsStayInsideTheMenuLimitsAndOutsideTheHardware() {
-    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
-    let frame = CGRect(x: 555, y: 800, width: 401, height: 182)
-    let rect = CGPath(rect: CGRect(origin: .zero, size: frame.size), transform: nil)
-    for clearance: CGFloat in [0, 3, 24] {
-        let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: clearance, trailing: clearance))
-        let mask = band.mask(rect, in: frame, sideInset: 15)
-        for side: CGFloat in [-1, 1] {
-            let cameraEdge = side == -1 ? camera.minX : camera.maxX
-            func painted(_ distance: CGFloat, fromTop: CGFloat) -> Bool {
-                mask.contains(CGPoint(x: cameraEdge - frame.minX + side * distance, y: frame.height - fromTop))
-            }
-            #expect(painted(-0.25, fromTop: 16))
-            #expect(!painted(clearance + 0.25, fromTop: 1))
-            if clearance > 0 {
-                #expect(painted(clearance - min(2, clearance), fromTop: 0.1))
-                #expect(!painted(clearance - 0.5, fromTop: 16))
-            }
-        }
-    }
-}
-
-@Test func onlyTheMenuStripeLosesWidthDuringAnAnchoredExpansion() {
-    let camera = CGRect(x: 663, y: 950, width: 185, height: 32)
+@Test func nativeMenuClicksPassThroughTheInlineSilhouette() {
+    let safe = CGRect(x: 613, y: 944, width: 250, height: 38)
     let slack = CGRect(x: 869, y: 945, width: 32, height: 37)
-    let band = NotchMenuBand(camera: camera, bottom: 944, space: .init(leading: 130, trailing: 15))
-    for width in stride(from: CGFloat(185), through: 430, by: 1) {
-        let proposed = CGRect(x: camera.midX - width / 2, y: camera.maxY - 75, width: width, height: 75)
-        let stripe = band.clearRect(in: proposed)
-        #expect(stripe.maxY == camera.maxY && stripe.minY == band.bottom)
-        #expect(!stripe.intersects(slack) && stripe.maxX <= slack.minX - 6)
-        #expect(stripe.contains(camera))
-        let body = CGRect(x: proposed.minX, y: proposed.minY, width: proposed.width, height: band.bottom - proposed.minY)
-        #expect(body.width == width && !body.intersects(slack))
+    for width in stride(from: CGFloat(185), through: 430, by: 5) {
+        let size = CGSize(width: width, height: 32 + (width - 185) * 0.65)
+        let frame = CGRect(x: 755.5 - width / 2, y: 982 - size.height, width: width, height: size.height)
+        let outline = NotchOutline.panelPath(in: CGRect(origin: .zero, size: size), attached: true, headerHeight: 32)
+        let hit = NotchOutline.interactivePath(outline, frame: frame, menuHitArea: safe)
+        #expect(hit.contains(CGPoint(x: width / 2, y: size.height - 15)))
+        let item = CGPoint(x: slack.midX - frame.minX, y: slack.midY - frame.minY)
+        #expect(!hit.contains(item))
+        if width >= 320 {
+            #expect(outline.contains(item))
+            #expect(hit.contains(CGPoint(x: item.x, y: safe.minY - frame.minY - 1)))
+        }
     }
-    #expect(band.clearRect(in: CGRect(x: 300, y: 650, width: 100, height: 30)).isNull)
 }
 
 @Test func hoverMorphStagesWidthAndHeightWithoutRecoil() {

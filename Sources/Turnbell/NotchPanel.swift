@@ -69,7 +69,6 @@ struct NotchLayout {
     let attached: Bool
     let compact: CompactNotchMetrics
     let compactRowHeight: CGFloat
-    let menuBandSpace: CompactWingSpace
 
     /// Expanded controls normally flank the camera. In a crowded menu bar the same row moves below it.
     let headerTopInset: CGFloat
@@ -81,9 +80,9 @@ struct NotchLayout {
         frame.contains(point) && compact.isSoundWing(point.x, in: frame)
     }
 
-    func openingOpacity(at presented: CGSize) -> Double {
+    func openingOpacity(at presented: CGSize, widthTravel: CGFloat = 4 * NotchLayout.contentInset) -> Double {
         // Reveal text as the sides approach their final positions and the first row clears the menu.
-        let widthProgress = 1 - (frame.width - presented.width) / (4 * Self.contentInset)
+        let widthProgress = 1 - (frame.width - presented.width) / widthTravel
         let firstRowBottom = min(frame.height, headerHeight)
         let rowTravel = min(20, firstRowBottom)
         let heightProgress = 1 - (firstRowBottom - presented.height) / max(1, rowTravel)
@@ -95,7 +94,7 @@ struct NotchLayout {
                     hasPlayback: Bool = false, hasPlayerMark: Bool = true, activeProviders: Int = 0, hoverPreview: Bool = false,
                     shelfCount: Int = 0, measuredBodyHeight: CGFloat? = nil,
                     wingSpace: CompactWingSpace = .unrestricted, menuBarHeight: CGFloat = 0,
-                    headerWingSpace: CompactWingSpace? = nil, shoulderRoom: CGFloat = 0) {
+                    headerWingSpace: CompactWingSpace? = nil) {
         let camera = screen.cameraHousing
         attached = camera != nil
         cameraWidth = camera?.width ?? 0
@@ -136,19 +135,18 @@ struct NotchLayout {
         let width = max(1, min(naturalWidth, widthLimit))
         let wing = max(0, (width - cameraWidth) / 2)
         let headerSpace = headerWingSpace ?? wingSpace
-        let shoulder = min(cameraWidth / 2, shoulderRoom)
-        menuBandSpace = CompactWingSpace(leading: max(shoulder, headerSpace.leading, compact.leadingWidth),
-                                         trailing: max(shoulder, headerSpace.trailing, compact.trailingWidth))
         let availableWing = min(headerSpace.leading, headerSpace.trailing)
         let standardHeaderHeight = max(29, housingHeight)
         // Existing header labels align with the inside of the body's side padding. If the
         // menu reaches those positions, move the full row below its hit targets.
-        if attached, !idle, wing - headerInset + 1 > availableWing {
-            // The mask descends by at most half the distance it has to sweep sideways.
-            // Keep the labels below that bend without reserving a full shoulder in a wide menu.
-            let clippedWing = max(0, wing - min(menuBandSpace.leading, menuBandSpace.trailing))
-            let bend = min(NotchMenuBand.shoulderDepth, ceil(clippedWing / 2))
-            headerTopInset = barHeight + max(5, bend - 2)
+        if attached, case .activity = content {
+            // Read-only activity and battery labels sit beside the camera. The toolbar
+            // begins below the native menu so all its buttons remain reachable.
+            headerTopInset = 0
+            headerRowHeight = barHeight
+        } else if attached, !idle, wing - headerInset + 1 > availableWing {
+            // The silhouette fills the top edge. Only the labels move below native menu items.
+            headerTopInset = barHeight + 3
             if case .completion = content { headerRowHeight = 24 }
             else { headerRowHeight = 14 }
         } else {
@@ -226,22 +224,6 @@ struct NotchLayout {
     }
 }
 
-/// The clear part of the menu row, expressed in absolute AppKit screen coordinates.
-struct NotchMenuBand {
-    let camera: CGRect
-    let bottom: CGFloat
-    let space: CompactWingSpace
-
-    func clearRect(in frame: CGRect) -> CGRect {
-        let left = max(frame.minX, camera.minX - space.leading)
-        let right = min(frame.maxX, camera.maxX + space.trailing)
-        let base = max(frame.minY, bottom)
-        let top = min(frame.maxY, camera.maxY)
-        guard right > left, top > base else { return .null }
-        return CGRect(x: left, y: base, width: right - left, height: top - base)
-    }
-}
-
 /// Dwell on entry and a longer grace on exit let people cross the camera and reach a control.
 struct NotchHover {
     enum Action { case show, close }
@@ -307,9 +289,9 @@ private extension NotchSurface {
             return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.10).delay(0.18)),
                                removal: .opacity.animation(.easeOut(duration: 0.09)))
         }
-        // Keep the outgoing controls readable as the bottom edge folds over them.
+        // Fade the controls before the retracting bottom edge reaches the toolbar.
         return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.055)),
-                           removal: .opacity.animation(.easeIn(duration: 0.18).delay(0.025)))
+                           removal: .opacity.animation(.easeOut(duration: 0.075)))
     }
 }
 
@@ -334,66 +316,35 @@ private struct NotchCanvas: View {
     }
 }
 
-extension NotchMenuBand {
-    /// Vertical space below the menu row needed to ease from a blocked wing to the body.
-    static let shoulderDepth: CGFloat = 20
+private struct NotchBackdropHeader: View {
+    @ObservedObject var scene: NotchScene
+    let theme: NotchTheme
 
-    func mask(_ outline: CGPath, in frame: CGRect, sideInset: CGFloat = 0) -> CGPath {
-        guard frame.maxY > bottom, frame.height > 0 else { return outline }
-        let allowed = clearRect(in: frame)
-        let local = CGRect(origin: .zero, size: frame.size)
-        let seam = min(local.height, max(0, bottom - frame.minY))
-        if allowed.isNull || allowed.width <= 0 {
-            return outline.intersection(CGPath(rect: CGRect(x: 0, y: 0, width: local.width, height: seam), transform: nil))
+    var body: some View {
+        let surface = scene.surface
+        if case .activity = surface.content {
+            NotchActivityHeader(count: surface.activities.count, cameraWidth: surface.layout.cameraWidth)
+                .padding(.horizontal, surface.layout.horizontalInset)
+                .frame(width: surface.layout.frame.width, height: surface.layout.headerRowHeight)
+                .foregroundStyle(.white)
+                .environment(\.colorScheme, .dark)
+                .notchTheme(theme)
         }
-
-        let left = allowed.minX - frame.minX, right = allowed.maxX - frame.minX
-        guard left > 0 || right < local.width else { return outline }
-        // A cropped native ear would otherwise meet the top of the display at a right angle.
-        // Round inward only where the menu leaves actual space beside the hardware camera.
-        let maxEar = min(6, seam, allowed.width / 2)
-        let leftEar = min(maxEar, left, max(0, camera.minX - allowed.minX))
-        let rightEar = min(maxEar, local.width - right, max(0, allowed.maxX - camera.maxX))
-        let neckLeft = left + leftEar, neckRight = right - rightEar
-        let outerLeft = min(left, sideInset), outerRight = max(right, local.width - sideInset)
-        let leftDepth = min(Self.shoulderDepth, (neckLeft - outerLeft) / 2)
-        let rightDepth = min(Self.shoulderDepth, (outerRight - neckRight) / 2)
-
-        // Each obstructed side leaves the menu vertically and meets the body's sidewall
-        // vertically. Keep the full curve during the first few frames: the moving outline
-        // reveals its tip before the entire body has emerged below the menu.
-        let clip = CGMutablePath()
-        clip.move(to: CGPoint(x: left, y: local.height))
-        clip.addLine(to: CGPoint(x: right, y: local.height))
-        clip.addQuadCurve(to: CGPoint(x: neckRight, y: local.height - rightEar),
-                          control: CGPoint(x: neckRight, y: local.height))
-        clip.addLine(to: CGPoint(x: neckRight, y: seam))
-        clip.addCurve(to: CGPoint(x: outerRight, y: seam - rightDepth),
-                      control1: CGPoint(x: neckRight, y: seam - rightDepth / 2),
-                      control2: CGPoint(x: outerRight, y: seam - rightDepth / 2))
-        let floor = min(0, seam - max(leftDepth, rightDepth))
-        clip.addLine(to: CGPoint(x: outerRight, y: floor))
-        clip.addLine(to: CGPoint(x: outerLeft, y: floor))
-        clip.addLine(to: CGPoint(x: outerLeft, y: seam - leftDepth))
-        clip.addCurve(to: CGPoint(x: neckLeft, y: seam),
-                      control1: CGPoint(x: outerLeft, y: seam - leftDepth / 2),
-                      control2: CGPoint(x: neckLeft, y: seam - leftDepth / 2))
-        clip.addLine(to: CGPoint(x: neckLeft, y: local.height - leftEar))
-        clip.addQuadCurve(to: CGPoint(x: left, y: local.height),
-                          control: CGPoint(x: neckLeft, y: local.height))
-        clip.closeSubpath()
-        return outline.intersection(clip)
     }
 }
 
-/// The opaque fill and its mask resize together in the window compositor. Keeping
-/// them outside the content transition also clips the outgoing text during a reversal.
+/// Keep the visible silhouette separate from the clickable region over native menus.
 private final class NotchContainer: NSView {
     private let host: NSView
     private let silhouette = CAShapeLayer()
     private let fill = CAGradientLayer()
+    private var backdrop: NSPanel?
+    private let backdropShape = CAShapeLayer()
+    private var backdropHeader: NSHostingView<NotchBackdropHeader>?
+    private var activityHeaderLayout: NotchLayout?
+    private var revealMenu = false
+    var menuHitArea: CGRect?
     var attached = true
-    var menuBand: NotchMenuBand?
     var headerHeight = CGFloat(32)
     var compactCenterX: CGFloat?
 
@@ -412,10 +363,71 @@ private final class NotchContainer: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func containsSilhouette(at screenPoint: CGPoint) -> Bool {
-        guard let window, let path = silhouette.path else { return false }
-        let point = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
-        return path.contains(point)
+    // One passive surface draws the entire outline from top to bottom. The interactive
+    // window above it can then leave native menu targets clear without a visible seam.
+    func placeBackdrop(on screen: NSScreen, scene: NotchScene, theme: NotchTheme) {
+        guard let window, let camera = screen.cameraHousing else { removeBackdrop(); return }
+        let width = max(camera.width + 290, scene.surface.layout.frame.width + 32)
+        let height = max(480, scene.surface.layout.frame.height + 32)
+        let canvas = CGRect(x: round(camera.midX - width / 2), y: screen.frame.maxY - height,
+                            width: width, height: height)
+        if backdrop == nil {
+            let panel = NotchWindow(contentRect: canvas, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+            panel.title = "Notch backdrop"
+            panel.level = window.level
+            panel.collectionBehavior = window.collectionBehavior
+            panel.isOpaque = false
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
+            panel.backgroundColor = .clear
+            panel.ignoresMouseEvents = true
+            panel.contentView?.wantsLayer = true
+            backdropShape.fillColor = NSColor.black.cgColor
+            panel.contentView?.layer?.addSublayer(backdropShape)
+            fill.removeFromSuperlayer()
+            let header = NSHostingView(rootView: NotchBackdropHeader(scene: scene, theme: theme))
+            header.sizingOptions = []
+            panel.contentView?.addSubview(header)
+            backdropHeader = header
+            backdrop = panel
+            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.02).cgColor
+        }
+        guard let backdrop else { return }
+        if backdrop.frame != canvas { backdrop.setFrame(canvas, display: true) }
+        // Keep the outgoing labels anchored beside the camera until they finish fading.
+        if case .activity = scene.surface.content {
+            let layout = scene.surface.layout
+            activityHeaderLayout = layout
+            backdropHeader?.frame = CGRect(x: layout.frame.minX - canvas.minX, y: height - layout.headerRowHeight,
+                                           width: layout.frame.width, height: layout.headerRowHeight)
+        }
+        updateMask()
+        if !backdrop.isVisible { backdrop.order(.below, relativeTo: window.windowNumber) }
+    }
+
+    func removeBackdrop() {
+        guard let backdrop else { return }
+        backdrop.orderOut(nil)
+        backdropShape.removeFromSuperlayer()
+        backdropHeader = nil
+        activityHeaderLayout = nil
+        self.backdrop = nil
+        revealMenu = false
+        layer?.insertSublayer(fill, at: 0)
+        layer?.backgroundColor = nil
+        updateMask()
+    }
+
+    func updateBackdropVisibility(at point: CGPoint) {
+        guard let window, let menuHitArea else { return }
+        let inMenu = point.y >= menuHitArea.minY && point.y <= menuHitArea.maxY
+        let overControl = inMenu && (point.x < menuHitArea.minX || point.x >= menuHitArea.maxX)
+        let nearPanel = point.x >= window.frame.minX - 6 && point.x <= window.frame.maxX + 6
+        guard revealMenu != (overControl && nearPanel) else { return }
+        revealMenu = overControl && nearPanel
+        updateMask()
     }
 
     // A new provider can extend just the left edge. Keep the content at its final
@@ -428,23 +440,29 @@ private final class NotchContainer: NSView {
     }
 
     func updateMask() {
-        let travel = max(0, min(1, (bounds.height - headerHeight) / 140))
-        let openness = travel * travel * (3 - 2 * travel)
-        var shape = NotchOutline(attached: attached, expanded: false)
-        shape.animatableData = .init(6 + (NotchOutline.expandedEar - 6) * openness, 14 + 6 * openness)
-        let path = shape.path(in: bounds).cgPath
-        // AppKit backing layers use a bottom-left origin. SwiftUI's notch shape
-        // is defined from the top edge, where the camera cutout is anchored.
-        var flip = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         silhouette.frame = bounds
-        let outline = path.copy(using: &flip)
-        if let outline, let menuBand, let window {
-            silhouette.path = menuBand.mask(outline, in: window.frame, sideInset: shape.ear)
+        let outline = NotchOutline.panelPath(in: bounds, attached: attached, headerHeight: headerHeight)
+        if let window, let menuHitArea, let backdrop {
+            let frame = window.frame
+            let interactive = NotchOutline.interactivePath(outline, frame: frame, menuHitArea: menuHitArea)
+            silhouette.path = interactive
+            // Draw the camera and rounded body as one path on a fixed canvas.
+            // No independently resizing fill can clip the advancing bottom edge.
+            let canvas = CGRect(origin: .zero, size: backdrop.frame.size)
+            var offset = CGAffineTransform(translationX: frame.minX - backdrop.frame.minX,
+                                           y: canvas.height - bounds.height)
+            backdropShape.frame = canvas
+            backdropShape.path = (revealMenu ? interactive : outline).copy(using: &offset)
+            if let activityHeaderLayout {
+                backdropHeader?.alphaValue = revealMenu ? 0 : activityHeaderLayout.openingOpacity(
+                    at: bounds.size, widthTravel: 2 * NotchLayout.contentInset)
+            }
+        } else {
+            silhouette.path = outline
+            fill.frame = bounds
         }
-        else { silhouette.path = outline }
-        fill.frame = bounds
         CATransaction.commit()
     }
 
@@ -522,7 +540,7 @@ final class NotchPanelController: NSObject {
     private var container: NotchContainer?
     private var resize: NotchResize?
     private var targetFrame = CGRect.zero
-    private var menuBand: NotchMenuBand?
+    private var menuHitArea: CGRect?
     private var stopFrames: (() -> Void)?
     private let conversations: NotchConversationModel
     private let media: MediaController
@@ -650,7 +668,7 @@ final class NotchPanelController: NSObject {
     private func withdraw() {
         cancelResize()
         invalidateMenuMeasurement()
-        menuBand = nil
+        menuHitArea = nil
         screenUpdatePending = false
         displays = []
         preferredScreen = nil
@@ -664,6 +682,7 @@ final class NotchPanelController: NSObject {
         fullHeight = false
         panel.acceptsKeyboard = false
         panel.orderOut(nil)
+        container?.removeBackdrop()
         panel.contentView = nil
         scene = nil
         container = nil
@@ -810,14 +829,9 @@ final class NotchPanelController: NSObject {
     }
 
     private func containsPointer(_ point: CGPoint) -> Bool {
-        if let band = menuBand {
-            let outsideWings = point.x < band.camera.minX - band.space.leading ||
-                point.x >= band.camera.maxX + band.space.trailing
-            if outsideWings && point.y <= band.camera.maxY {
-                if point.y >= band.bottom { return false }
-                if (content.expanded || content.isReminder), point.y > band.bottom - NotchMenuBand.shoulderDepth,
-                   container?.containsSilhouette(at: point) == false { return false }
-            }
+        if let menuHitArea {
+            if point.y >= menuHitArea.minY && point.y <= menuHitArea.maxY &&
+                (point.x < menuHitArea.minX || point.x >= menuHitArea.maxX) { return false }
         } else if let screen = panel.screen,
                   point.y >= min(screen.visibleFrame.maxY, screen.frame.maxY - NSStatusBar.system.thickness) {
             return false
@@ -834,6 +848,7 @@ final class NotchPanelController: NSObject {
         // finish the resize so the next click or hover can start a fresh animation.
         if let resize, resize.sample(at: CACurrentMediaTime()).finished { advanceFrame() }
         let point = NSEvent.mouseLocation
+        container?.updateBackdropVisibility(at: point)
         if playbackActive || !activeProviders.isEmpty || content.expanded || content.isReminder ||
             activationFrame().insetBy(dx: -30, dy: -22).contains(point) {
             sampleMenuBar()
@@ -853,7 +868,7 @@ final class NotchPanelController: NSObject {
                                   at: ProcessInfo.processInfo.systemUptime)
         let movingNearby = previousPointer != point && frame.insetBy(dx: -40, dy: -28).contains(point)
         previousPointer = point
-        scheduleHoverSampling(responsive: movingNearby || hover.since != nil || (hover.outsideSince != nil && !hover.waitingForEntry))
+        scheduleHoverSampling(responsive: content.expanded || content.isReminder || movingNearby || hover.since != nil || (hover.outsideSince != nil && !hover.waitingForEntry))
         switch action {
         case .show:
             lastHoverOpenedAt = Date()
@@ -903,6 +918,7 @@ final class NotchPanelController: NSObject {
         guard let chosen = screen(at: NSEvent.mouseLocation) else {
             cancelResize()
             targetFrame = .zero
+            container?.removeBackdrop()
             panel.acceptsKeyboard = false
             panel.orderOut(nil)
             return
@@ -925,10 +941,15 @@ final class NotchPanelController: NSObject {
                                  hoverPreview: !fullHeight,
                                  shelfCount: page == .shelf ? FileShelf.shared.items.count : 0,
                                  measuredBodyHeight: measuredHeights[page], wingSpace: compactSpace, menuBarHeight: barHeight,
-                                 headerWingSpace: headerSpace, shoulderRoom: menuMeasurement?.shoulderRoom ?? 0)
-        menuBand = chosen.cameraHousing.map { camera in
+                                 headerWingSpace: headerSpace)
+        menuHitArea = chosen.cameraHousing.map { camera in
+            let space = menuMeasurement?.menuSpace ?? compactSpace
+            let left = max(space.leading, layout.compact.leadingWidth)
+            let right = max(space.trailing, layout.compact.trailingWidth)
             let bottom = min(chosen.visibleFrame.maxY, chosen.frame.maxY - max(camera.height, barHeight, NSStatusBar.system.thickness))
-            return NotchMenuBand(camera: camera, bottom: bottom, space: layout.menuBandSpace)
+            let x = max(chosen.frame.minX, camera.minX - left)
+            return CGRect(x: x, y: bottom, width: min(chosen.frame.maxX, camera.maxX + right) - x,
+                          height: camera.maxY - bottom)
         }
         let surface = NotchSurface(content: content, layout: layout, page: page, fullHeight: fullHeight,
             activities: activities, activeProviders: activeProviders, history: history, select: { [weak self] in self?.select($0) },
@@ -969,7 +990,7 @@ final class NotchPanelController: NSObject {
             panel.contentView = container
         }
         container?.attached = layout.attached
-        container?.menuBand = menuBand
+        container?.menuHitArea = menuHitArea
         container?.headerHeight = layout.attached ? max(29, chosen.cameraHousing?.height ?? 0) : 29
         if case .idle = content, layout.attached, panel.frame.height == layout.frame.height {
             container?.compactCenterX = layout.frame.midX
@@ -1003,6 +1024,8 @@ final class NotchPanelController: NSObject {
         container?.alignCompactContent()
         container?.updateMask()
         if !panel.isVisible { panel.orderFrontRegardless() }
+        if let scene { container?.placeBackdrop(on: chosen, scene: scene, theme: theme) }
+        container?.updateBackdropVisibility(at: NSEvent.mouseLocation)
     }
 
     private func updateBodyHeight(_ height: CGFloat, for measuredPage: NotchPage) {
@@ -1032,14 +1055,23 @@ final class NotchPanelController: NSObject {
     @objc private func advanceFrame() {
         guard let resize else { return }
         let tick = resize.sample(at: CACurrentMediaTime())
+        // Commit window geometry, hit testing and the silhouette in the same display pass.
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer {
+            CATransaction.commit()
+            NSAnimationContext.endGrouping()
+        }
         if tick.finished {
-            panel.setFrame(targetFrame, display: true)
+            panel.setFrame(targetFrame, display: false)
             cancelResize()
             returnKeyboardIfCollapsed()
         } else {
             let size = tick.size
             panel.setFrame(CGRect(x: tick.centerX - size.width / 2, y: targetFrame.maxY - size.height,
-                                  width: size.width, height: size.height), display: true)
+                                  width: size.width, height: size.height), display: false)
         }
         container?.alignCompactContent()
         container?.updateMask()

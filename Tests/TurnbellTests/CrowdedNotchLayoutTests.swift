@@ -63,7 +63,7 @@ struct CrowdedNotchLayoutTests {
         }
     }
 
-    @Test func crowdedHeadersMoveTheirControlsBelowTheMenuWhileTheBodyStaysAnchored() throws {
+    @Test func activityStaysInlineAndOtherControlsClearTheMenuWhileTheBodyStaysAnchored() throws {
         let screen = Screen()
         let camera = try #require(screen.cameraHousing)
         let example = CompletionEvent.preview(.codex)
@@ -71,7 +71,12 @@ struct CrowdedNotchLayoutTests {
         let contents: [NotchContent] = [.activity, .conversation(example), .completion(example), .appReminder(.notice(notice))]
         for content in contents {
             let normal = NotchLayout(screen: screen, content: content, page: .activity, active: 0, recent: 0)
-            #expect(normal.frame.maxY == screen.frame.maxY && normal.headerHeight == camera.height)
+            #expect(normal.frame.maxY == screen.frame.maxY)
+            if case .activity = content {
+                #expect(normal.headerHeight == 36)
+            } else {
+                #expect(normal.headerHeight == camera.height)
+            }
             #expect(normal.headerCameraWidth == camera.width && normal.headerTopInset == 0)
             for space in [CompactWingSpace(leading: 300, trailing: 15), .init(leading: 10, trailing: 300)] {
                 let layout = NotchLayout(screen: screen, content: content, page: .activity, active: 0, recent: 0,
@@ -79,8 +84,13 @@ struct CrowdedNotchLayoutTests {
                 #expect(layout.attached && layout.cameraWidth == camera.width)
                 #expect(layout.frame.maxY == normal.frame.maxY && layout.frame.width == normal.frame.width)
                 #expect(layout.frame.midX == normal.frame.midX)
-                #expect(layout.headerTopInset >= 40 + NotchMenuBand.shoulderDepth - 2 && layout.headerCameraWidth == 0)
-                #expect(layout.uncrowdedSize == normal.frame.size)
+                if case .activity = content {
+                    #expect(layout.headerTopInset == 0 && layout.headerCameraWidth == camera.width)
+                    #expect(layout.headerHeight == 40)
+                } else {
+                    #expect(layout.headerTopInset == 43 && layout.headerCameraWidth == 0)
+                }
+                #expect(layout.uncrowdedSize == normal.uncrowdedSize)
                 if case .completion = content {
                     #expect(layout.frame.height - layout.headerHeight == NotchLayout.completionBottom)
                 } else {
@@ -147,7 +157,7 @@ struct CrowdedNotchLayoutTests {
         #expect(result("   \n  ").frame == empty.frame)
         #expect(empty.headerRowHeight == 24)
         let markTop = empty.headerTopInset + (empty.headerRowHeight - 18) / 2
-        #expect(markTop >= 38 + NotchMenuBand.shoulderDepth)
+        #expect(markTop == 44)
         #expect(short.frame.height - empty.frame.height == NotchLayout.completionExcerptGap + NotchLayout.completionLineHeight)
         #expect(long.frame.height - short.frame.height == NotchLayout.completionLineHeight)
         // A wrapped excerpt still fits inside the previous 24pt header plus 62pt body.
@@ -155,21 +165,26 @@ struct CrowdedNotchLayoutTests {
         #expect(long.uncrowdedSize == short.uncrowdedSize)
     }
 
-    @Test func unverifiedHeaderUsesOnlyTheDepthOfTheActualBend() {
+    @Test func movingStatusItemsCannotStretchTheOpenNotch() {
         let screen = Screen()
-        func result(room: CGFloat) -> NotchLayout {
-            NotchLayout(screen: screen, content: .completion(.preview(.codex)), page: .activity, active: 0, recent: 0,
-                        wingSpace: .init(leading: 96, trailing: 96), menuBarHeight: 38,
-                        headerWingSpace: .init(leading: 0, trailing: 0), shoulderRoom: room)
+        for content in [NotchContent.completion(.preview(.codex)), .activity] {
+            func result(room: CGFloat) -> NotchLayout {
+                NotchLayout(screen: screen, content: content, page: .activity, active: 1, recent: 0,
+                            activeProviders: 1, wingSpace: .init(leading: 96, trailing: room), menuBarHeight: 38,
+                            headerWingSpace: .init(leading: 0, trailing: 0))
+            }
+            let tight = result(room: 0), medium = result(room: 31), wide = result(room: 96)
+            #expect(tight.frame == medium.frame && medium.frame == wide.frame)
+            if case .activity = content {
+                #expect(tight.headerTopInset == 0 && tight.headerCameraWidth == tight.cameraWidth)
+            } else {
+                #expect(tight.headerTopInset == 41 && tight.headerCameraWidth == 0)
+            }
+            #expect(wide.uncrowdedSize == tight.uncrowdedSize)
         }
-        let tight = result(room: 15), medium = result(room: 80), wide = result(room: 96)
-        #expect(tight.headerTopInset > medium.headerTopInset && medium.headerTopInset > wide.headerTopInset)
-        #expect(wide.headerTopInset == 43 && wide.headerCameraWidth == 0)
-        #expect(wide.menuBandSpace.leading == wide.cameraWidth / 2 && wide.menuBandSpace.trailing == wide.cameraWidth / 2)
-        #expect(wide.uncrowdedSize == tight.uncrowdedSize)
     }
 
-    @Test func onlyExpandedControlsUseTheVerifiedHeaderSpace() {
+    @Test func passiveStatusRowAndActiveControlsUseSeparateClearance() {
         let screen = Screen()
         let measured = CompactWingSpace(leading: 100, trailing: 100)
         let verified = CompactWingSpace(leading: 0, trailing: 100)
@@ -181,7 +196,9 @@ struct CrowdedNotchLayoutTests {
         let compact = layout(.idle)
         #expect(compact.compact.placements.map(\.indicator) == [.agent(0), .player, .bars])
         #expect(compact.frame.height == 32)
-        #expect(layout(.activity).headerTopInset >= 38 + NotchMenuBand.shoulderDepth - 2)
+        #expect(layout(.activity).headerTopInset == 0)
+        #expect(layout(.activity).headerHeight == 38)
+        #expect(layout(.conversation(.preview(.codex))).headerTopInset == 41)
     }
 
     @Test func externalScreenHandlesEitherDockEdgeAndAutoHiddenMenus() {

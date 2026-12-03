@@ -377,7 +377,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         entry(login == .requiresApproval ? "Approve Open at Login…" : "Open at Login",
               #selector(toggleLogin)).state = login == .enabled ? .on : .off
         menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = menu.addItem(withTitle: "Quit Notch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         return menu
     }
@@ -395,7 +395,7 @@ final class TurnbellDelegate: NSObject, NSApplicationDelegate {
         let check = options.addItem(withTitle: "Run local check", action: #selector(runCheck), keyEquivalent: "")
         check.target = self
         options.addItem(.separator())
-        options.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        options.addItem(withTitle: "Quit Notch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.submenu = options
         NSApp.mainMenu = menu
     }
